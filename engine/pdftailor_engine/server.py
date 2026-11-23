@@ -124,6 +124,14 @@ class Server:
                     progress=progress,
                     quality=str(args.get("quality", "auto")),
                 )
+            elif cmd == "mask":
+                result = s.mask_file(
+                    args["path"], args["out"], types=args.get("types"), terms=args.get("terms"),
+                    ocr=str(args.get("ocr", "auto")), keep_original=bool(args.get("keepOriginal", False)),
+                    quality=str(args.get("quality", "auto")), progress=progress,
+                )
+            elif cmd == "ocrImage":
+                result = s.ocr_image(args["path"], quality=str(args.get("quality", "auto")), progress=progress)
             elif cmd == "fonts":
                 result = s.fonts_list()
             elif cmd == "close":

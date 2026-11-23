@@ -317,10 +317,15 @@ def _rewrite(pdf, placed: _Placed, geom: PageGeometry, jobs: list[tuple[Erase, n
     return new, (inside if new is not None else [])
 
 
-def erase_on_page(pdf, page, geom: PageGeometry, page_rgb: np.ndarray, scale: float, erases: list[Erase], canvas, paint_patch) -> EraseResult:
+def erase_on_page(pdf, page, geom: PageGeometry, page_rgb: np.ndarray, scale: float, erases: list[Erase], canvas, paint_patch,
+                  remove_text: bool = True) -> EraseResult:
     """Applies the boxes to one page of ``pdf`` (pikepdf). ``canvas`` is the overlay being
     drawn for the page and ``paint_patch(canvas, geom, pil_image, rect)`` draws on it —
-    used only for boxes whose content could not be rewritten."""
+    used only for boxes whose content could not be rewritten.
+
+    ``remove_text=False`` leaves the text alone: the caller has already cut the glyphs
+    under the boxes out (masking), and removing whole runs here would take the rest of
+    their lines with them."""
     from PIL import Image
 
     result = EraseResult()
@@ -337,7 +342,8 @@ def erase_on_page(pdf, page, geom: PageGeometry, page_rgb: np.ndarray, scale: fl
     for _e, _p, exact in jobs:
         ur = geom.display_rect_to_user(exact)
         regions.append((ur.left, ur.bottom, ur.right, ur.top))
-    result.text_runs = redact_page(pdf, page, regions)
+    if remove_text:
+        result.text_runs = redact_page(pdf, page, regions)
 
     # 2. the pictures themselves
     placed, has_forms = _placed_images(page)

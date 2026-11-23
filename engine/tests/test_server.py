@@ -87,3 +87,37 @@ def test_open_analyze_preview_export(client, tmp_path):
     assert r["error"]["code"] == "user"  # never overwrite the original
     f = client.call(6, "fonts")
     assert f["ok"] and len(f["result"]["families"]) > 3
+
+
+def test_ocr_image_without_an_open_pdf(client, tmp_path):
+    r = client.call(1, "ocrImage", path=str(tmp_path / "none.png"))
+    assert r["ok"] is False and r["error"]["code"] == "user"
+    from PIL import Image
+
+    pic = tmp_path / "blank.png"
+    Image.new("RGB", (200, 80), "white").save(pic)
+    r = client.call(2, "ocrImage", path=str(pic))
+    if not r["ok"]:  # no OCR engine on this machine
+        assert r["error"]["code"] == "user"
+        return
+    res = r["result"]
+    assert res["frames"] == 1 and res["width"] == 200 and res["text"] == "" and res["lines"] == []
+
+
+def test_mask_command_writes_a_masked_copy(client, tmp_path):
+    from docx import Document
+
+    src = tmp_path / "a.docx"
+    d = Document()
+    d.add_paragraph("立約人：王小明，手機 0912-345-678")
+    d.save(src)
+    out = tmp_path / "20261123_a.docx"
+    r = client.call(1, "mask", path=str(src), out=str(out), types=["name", "mobile"], terms=[])
+    assert r["ok"], r
+    res = r["result"]
+    assert res["count"] == 2 and res["counts"] == {"name": 1, "mobile": 1}
+    assert "original" not in res["found"][0]
+    assert Document(out).paragraphs[0].text == "立約人：＊＊＊，手機 ************"
+    assert Document(src).paragraphs[0].text.startswith("立約人：王小明")  # the original is untouched
+    r = client.call(2, "mask", path=str(src), out=str(src))
+    assert r["ok"] is False and r["error"]["code"] == "user"

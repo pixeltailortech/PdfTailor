@@ -24,6 +24,7 @@ public partial class MainWindow
         _maxQuality = (sender as System.Windows.Controls.CheckBox)?.IsChecked == true;
         QualityBox.IsChecked = _maxQuality;
         WordQualityBox.IsChecked = _maxQuality;
+        OcrQualityBox.IsChecked = _maxQuality;
         SetStatus(_maxQuality
             ? "最高精度辨識：已開啟。之後辨識的頁面每一行都用大模型（較慢）；已辨識過的頁面請按「重新辨識此頁」。"
             : "最高精度辨識：已關閉。輕量模型全讀，沒把握的行才交給大模型複核。");

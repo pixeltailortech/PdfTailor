@@ -714,3 +714,22 @@ tessdata_best 在此樣本反而較差（CER 13.8%、慢 2.4 倍），維持 fas
 - 九份範例：4 表（封面 4×2、規格 5×2、行程 9×5 已合併）、8 節、文字相似度 0.998。尚未處理：1×1 虛線圖框（現為段落）、頁首下方橫線、每頁一節。
 - 2026-11-19 補：封面標籤欄在 Word 折行（「研 究 主 / 題：」）。原因：標籤的空白字元在 Word 字型下比 PDF 寬。改成 `_tighten_label`：字距空白移除，改用 `TextStyle.spacing`（`w:spacing` 字元間距，冒號另成一個 run 不帶間距），同組標籤共用同一間距、左緣對齊，間距由「值起點 − 標籤起點 − 12pt」推算，保證放得進標籤欄；欄界改在值起點前（不再取中點）；同列的單行儲存格沿用換行值的行距，首行才會對齊。輸出 `九份一日遊_OUT_v9.docx`。
 - 2026-11-19 符號：PDF 的項目符號是 Symbol 字型的 0xB7，textlayer 已解碼成 Unicode「•」，但 run 的字型仍寫成 Symbol，Word 以 Symbol 字型顯示 U+2022 會變成空白方框。`docxout._add_run`：文字已非私有區字元時，不再用 Symbol/Wingdings 當字型（改用 Calibri，缺字由 Word 自動換字型）；仍是私有區字元者保留 Symbol/Wingdings。另外項目符號與內文之間多出的空白（「•\t 交通…」）已去除（`_finish`）。輸出 `九份一日遊_OUT_v10.docx`。
+
+## 追加（2026-11-23）：圖片轉文字（側欄「Aa 圖片轉文字」）
+- 引擎：新指令 `ocrImage{path, quality?}`（不需先開 PDF）→ `{text, merged, lines[{frame,text,x,y,w,h,confidence}], width, height, frames, lowConfidence, engine, seconds}`；多頁 TIFF 各頁以 `\f` 分隔。
+- `imagetext.py`：`load_frames`（EXIF 轉正、透明疊白底、TIFF 多頁、GIF 取第一格）→ `prepare`（長邊 <700 放大 3 倍、<1800 放大 2 倍、>6000 縮小；深色背景反白；四周補邊，避免緊貼邊緣的字漏偵測）→ PP-OCR（失敗退回 Tesseract）→ `to_original`（座標換回原圖、`cjk_punctuation` 全形標點）→ `layout`：依列聚合，同列相距 >1.8 字高以 Tab 分隔；行距大於常態 1.45 倍或字級跳動 → 空一行分段。`merged` 再把折行接成段：上一行沒排到右緣、首行縮排、清單符號／編號、含 Tab 的表格列都視為新段；清單項目的懸掛縮排續行會接回。
+- WPF：`MainWindow.Ocr.cs` + `OcrView`。加入方式：拖放（檔案、資料夾、瀏覽器拖出的圖）、Ctrl+V（PNG 格式優先，其次 DIB→補 BMP 檔頭解碼並丟掉 alpha，避開 WPF `Clipboard.GetImage` 透明變空白的問題；檔案總管複製的檔案也可）、「截圖辨識」（Ctrl+Shift+S：縮小視窗 → `ms-screenclip:` → 監看 `GetClipboardSequenceNumber`，最多 2 分鐘或使用者自行還原視窗即停止）、加入圖片、選擇資料夾（只讀該層，`StrCmpLogicalW` 自然排序）。辨識中仍可繼續加入，佇列逐張處理；Esc 取消，未辨識項目標為「已取消」，按「重新辨識」繼續。
+- 結果：右側可編輯（`UserText` 保留修改）、「合併段落」切換 `merged`/`text`、複製／複製全部（每張前標檔名）、存成 .txt／全部存成 .txt（圖檔旁同名，UTF-8 BOM；貼上的圖片先選資料夾；已存在時詢問覆寫或略過）。「最高精度辨識」與其他頁共用。貼上的暫存圖在 `%TEMP%\PdfTailor\clips\<pid>`，關閉程式時刪除。
+- 測試：`tests/test_imagetext.py`（版面規則、載入、前處理、Tesseract 實圖辨識）、`test_server.py::test_ocr_image_without_an_open_pdf`；pytest 189 項通過。**WPF 端未經編譯**（開發環境沒有 .NET），請以 release.cmd 建置後實測。
+
+- 2026-11-23 改版（使用者回饋：截圖/貼上按鈕擠掉提示文字、主畫面預覽裁切不好讀）：移除「截圖辨識」與「貼上」按鈕（Ctrl+V 保留；Win+Shift+S 後貼上即可）。主畫面改為縮圖格狀清單＋右側「辨識與輸出」（開啟檢視、複製全文／存 .txt、複製全部／全部存 .txt、選項、重新辨識／移除／清空）。新增 `OcrViewer` 視窗：原圖＋每行辨識框（同編輯 PDF 的框色），點選即複製（可關）、拖曳框選、Ctrl+點選加選、搜尋高亮（忽略空白比對）、Ctrl+滾輪縮放／符合寬度、PageUp/Down 換圖、多頁 TIFF 換頁；「全文 ▸」才展開完整文字。只加入一張圖時自動開啟（可關）。引擎 `ocrImage` 回傳 `images`：每頁一張「OCR 看到的方向」的圖（原檔可直接顯示時就用原檔；EXIF 旋轉、多頁 TIFF、WebP 另存 PNG），框座標才對得上。
+
+## 追加（2026-11-23 下午）：個資遮碼（側欄「▇ 個資遮碼」）
+- 使用者決定：整段遮蓋（PDF 黑框＋移除、Word/Excel 換 ＊）；姓名用規則＋自訂名單（不用 CKIP：GPL-3.0）；**不加 openpyxl**（Excel 以既有 lxml 直接改 xlsx 內 XML）；含掃描 PDF（OCR）與 .doc/.xls（本機 Office 轉檔）。CSV 預設不存原始值（UI 勾選才存）。
+- `pii.py`：偵測（`find`、`column_type`、`looks_like_value`、`mask_text`、`context`）。身分證／新舊居留證、信用卡（Luhn）、統編驗檢查碼；帳號／護照／健保卡號／生日需標籤；地址以縣市區＋路街＋號；姓名＝標籤（立約人、姓名…）後 2–4 字且首字為常見姓（含複姓）、或「○○先生／小姐／女士」；全形英數先摺成半形（長度不變）。重疊時依 `_PRIORITY`。
+- `glyphredact.py`：**逐字移除**。追蹤 Tf/Tc/Tw/Tz/Ts/TL/Tm/Td/T*、字寬（簡單字型 /Widths、Type0 Identity-H /W、Type3 FontMatrix），字中心落在框內的字從字串切掉並以等寬 TJ 位移補位，後面的字不動；量不到的字型（直書、未知 CMap）整段移除並計數。`writer.write_edits(..., erase_glyphs=True)` 先逐字移除再 `erase_on_page(remove_text=False)`。
+- `masking.py`：PDF＝文字層（`build_blocks` 的 `char_x`）或 OCR（PP-OCR 逐字框）找位置 → `Erase(color 黑)`（掃描頁改寫像素）→ 讀回輸出檢查，仍擷取得到就整段 `redact_page` 並在紀錄標警告；另遮表單欄位值（刪 /AP、NeedAppearances）、註解、/Info（刪 XMP）。Word＝document/header/footer/footnotes/endnotes/comments 各段落（跨 run 比對、w:delText、w:instrText）、表格首列欄名判斷整欄、.rels 的 mailto、core.xml；頁碼依 lastRenderedPageBreak。Excel＝sharedStrings（每個引用的儲存格各記一筆）、inlineStr、公式與公式結果、數值（信用卡；手機等欄位數值→改成文字格）、頁首頁尾、註解、圖形文字、圖表快取、樞紐快取、core.xml；表頭在前五列內找。
+- 引擎指令 `mask{path,out,types,terms,ocr,keepOriginal,quality}` → `{outPath,count,counts,found[{type,label,page,location,length,context,method,note,original?}],notes,seconds}`；失敗時刪除半成品。
+- WPF：`MainWindow.Mask.cs`（佇列、命名、CSV：UTF-8 BOM、公式注入防護、未發現／失敗／不支援檔都有列）、`OfficeConvert.cs`（late-bound COM，STA 執行緒，隱藏、關閉提示、假密碼避免卡對話框；.doc→docx 16／回存 0，.xls→xlsx 51／回存 56）。輸出命名：檔案＝原檔旁 `yyyyMMdd_原檔名` ＋ `yyyyMMdd_原檔名_遮碼紀錄.csv`；資料夾＝旁邊新建 `yyyyMMdd_資料夾名_個資遮碼\`（保留子資料夾結構）＋ `遮碼紀錄.csv`；重名加 (2)。
+- 測試：`tests/test_masking.py`（偵測規則、Word 跨 run／表格欄／頁首／追蹤刪除／mailto、Excel 共用字串／欄位／數值卡號／樞紐快取、PDF 逐字移除與黑框、只在要求時回傳原值、掃描 PDF 以 OCR 塗黑）、`test_server.py::test_mask_command_writes_a_masked_copy`；以 `D:\AI\Test\九份一日遊.pdf` 實測（Microsoft Print to PDF、CID 字型）24 處自訂詞逐字移除，其餘文字不變。pytest 207 項通過。**WPF 端未經編譯**。
+- 已知限制：PDF 內表格的「姓名」欄（無結構）只能靠標籤或自訂關鍵字；書籤標題、附件、PDF 內嵌圖片中的文字（非掃描頁）、Word/Excel 內嵌圖片不處理；Excel 樞紐快取只遮 `<s v>`。

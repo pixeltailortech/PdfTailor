@@ -77,6 +77,63 @@
                 </StackPanel>
             </Grid>
         </DataTemplate>
+        <DataTemplate x:Key="OcrTileTemplate">
+            <StackPanel Width="176" ToolTip="{Binding FullPath}">
+                <Grid Height="150">
+                    <Border Background="#0A0F18" CornerRadius="4"/>
+                    <Image Source="{Binding Thumb}" Stretch="Uniform" Margin="4" RenderOptions.BitmapScalingMode="HighQuality"/>
+                </Grid>
+                <TextBlock Text="{Binding Name}" FontSize="12.5" Foreground="#C6D4EA" Margin="0,7,0,0" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Text="{Binding StatusLabel}" Foreground="{Binding StatusBrush}" FontSize="11" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+        </DataTemplate>
+        <DataTemplate x:Key="MaskFileTemplate">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="46"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Border Width="38" Height="38" CornerRadius="7" Background="{Binding KindBrush}" HorizontalAlignment="Left">
+                    <TextBlock Text="{Binding Kind}" FontSize="11" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="4,0,10,0">
+                    <TextBlock Text="{Binding Name}" FontSize="13" TextTrimming="CharacterEllipsis" ToolTip="{Binding FullPath}"/>
+                    <TextBlock Text="{Binding Sub}" FontSize="11" Foreground="#7F90AD" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+                <TextBlock Grid.Column="2" Text="{Binding StatusLabel}" Foreground="{Binding StatusBrush}" FontSize="12" VerticalAlignment="Center"
+                           MaxWidth="260" TextTrimming="CharacterEllipsis" ToolTip="{Binding StatusLabel}"/>
+            </Grid>
+        </DataTemplate>
+        <Style x:Key="MaskChip" TargetType="ToggleButton">
+            <Setter Property="Foreground" Value="#C6D4EA"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Margin" Value="0,0,8,8"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Bg" Background="#0C121D" BorderBrush="#2E4262" BorderThickness="1" CornerRadius="15" Padding="12,6">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="Tick" Text="✓ " Visibility="Collapsed" Foreground="#03141A" FontWeight="Bold"/>
+                                <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}"/>
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="BorderBrush" Value="#4D6A91"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="#28D7FF"/>
+                                <Setter TargetName="Bg" Property="BorderBrush" Value="#28D7FF"/>
+                                <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+                                <Setter Property="Foreground" Value="#03141A"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
     <Grid x:Name="Root">
         <Grid.RowDefinitions>
@@ -161,6 +218,8 @@
                   <Button x:Name="NavMerge" Style="{StaticResource NavButton}" Content="⊞   PDF 合併" Click="OnNavMerge" Padding="14,11"/>
                   <Button x:Name="NavWord" Style="{StaticResource NavButton}" Content="W   PDF 轉 Word" Click="OnNavWord" Padding="14,11"/>
                   <Button x:Name="NavPages" Style="{StaticResource NavButton}" Content="▦   整理頁面" Click="OnNavPages" Padding="14,11"/>
+                  <Button x:Name="NavOcr" Style="{StaticResource NavButton}" Content="Aa  圖片轉文字" Click="OnNavOcr" Padding="14,11"/>
+                  <Button x:Name="NavMask" Style="{StaticResource NavButton}" Content="▇   個資遮碼" Click="OnNavMask" Padding="14,11"/>
               </StackPanel>
           </Border>
 
@@ -486,6 +545,211 @@
                           <Button x:Name="PagesSplitButton" Content="拆分並輸出…" Style="{StaticResource GhostButton}" Click="OnPagesSplit" Margin="0,22,0,0" IsEnabled="False"/>
                       </StackPanel>
                   </ScrollViewer>
+              </Border>
+          </Grid>
+
+          <!-- ===== image to text ===== -->
+          <Grid x:Name="OcrView" Grid.Column="1" Background="#0A0F18" Visibility="Collapsed">
+              <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="320"/>
+              </Grid.ColumnDefinitions>
+              <Grid Grid.Column="0" Margin="28,24,24,24">
+                  <Grid.RowDefinitions>
+                      <RowDefinition Height="Auto"/>
+                      <RowDefinition Height="Auto"/>
+                      <RowDefinition Height="*"/>
+                  </Grid.RowDefinitions>
+                  <StackPanel>
+                      <TextBlock Text="圖片轉文字" FontSize="26" FontWeight="SemiBold"/>
+                      <TextBlock Text="用 PP-OCR 辨識圖片裡的文字，全程在本機執行。雙擊圖片開啟檢視視窗：點一下文字框就能複製那一行，拖曳可框選多行。"
+                                 Foreground="{StaticResource MutedInkBrush}" FontSize="13" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                  </StackPanel>
+                  <Border Grid.Row="1" Margin="0,16,0,16" Padding="18,14" AllowDrop="True"
+                          Background="#111F2E" BorderBrush="#334C68" BorderThickness="1" CornerRadius="12">
+                      <DockPanel LastChildFill="True">
+                          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                              <Button Content="＋  加入圖片…" Style="{StaticResource GhostButton}" Click="OnOcrAddFiles" Margin="0,0,8,0" ToolTip="Ctrl+O"/>
+                              <Button Content="選擇資料夾…" Style="{StaticResource GhostButton}" Click="OnOcrAddFolder" ToolTip="加入資料夾內的圖片（不含子資料夾）"/>
+                          </StackPanel>
+                          <StackPanel VerticalAlignment="Center">
+                              <TextBlock Text="⇣  把圖片或資料夾拖到這裡" Foreground="#8DDFF1" FontSize="14"/>
+                              <TextBlock Text="或按 Ctrl+V 貼上：複製的圖片、Win+Shift+S 截圖、檔案總管複製的檔案。支援 PNG、JPG、BMP、TIFF（多頁）、WebP、GIF。"
+                                         Foreground="{StaticResource MutedInkBrush}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                          </StackPanel>
+                      </DockPanel>
+                  </Border>
+                  <Grid Grid.Row="2">
+                      <ListView x:Name="OcrList" SelectionMode="Extended" AllowDrop="True"
+                                ItemTemplate="{StaticResource OcrTileTemplate}" ItemContainerStyle="{StaticResource PageTileItem}"
+                                ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                SelectionChanged="OnOcrSelectionChanged" MouseDoubleClick="OnOcrDoubleClick">
+                          <ListView.ItemsPanel>
+                              <ItemsPanelTemplate>
+                                  <WrapPanel/>
+                              </ItemsPanelTemplate>
+                          </ListView.ItemsPanel>
+                      </ListView>
+                      <TextBlock x:Name="OcrEmptyHint" Text="還沒有圖片" Foreground="#5F7290" FontSize="14"
+                                 HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                  </Grid>
+              </Grid>
+              <Border Grid.Column="1" Background="#0F1724" BorderBrush="#1E2B40" BorderThickness="1,0,0,0">
+                  <ScrollViewer VerticalScrollBarVisibility="Auto">
+                      <StackPanel Margin="18,24">
+                          <TextBlock Text="辨識與輸出" FontSize="15" FontWeight="SemiBold"/>
+                          <TextBlock x:Name="OcrSummary" Text="尚未加入圖片" Foreground="{StaticResource MutedInkBrush}" FontSize="12" Margin="0,4,0,16" TextWrapping="Wrap"/>
+
+                          <Button x:Name="OcrOpenButton" Content="開啟檢視視窗  ↗" Style="{StaticResource PrimaryButton}" Click="OnOcrOpen" IsEnabled="False"
+                                  ToolTip="在新視窗查看圖片與辨識框，點選即可複製文字（Enter 或雙擊圖片）"/>
+
+                          <TextBlock Text="選取的圖片" FontSize="12" Foreground="{StaticResource MutedInkBrush}" Margin="0,20,0,6"/>
+                          <Grid>
+                              <Grid.ColumnDefinitions>
+                                  <ColumnDefinition Width="*"/>
+                                  <ColumnDefinition Width="8"/>
+                                  <ColumnDefinition Width="*"/>
+                              </Grid.ColumnDefinitions>
+                              <Button x:Name="OcrCopyButton" Content="複製全文" Style="{StaticResource GhostButton}" Click="OnOcrCopy" IsEnabled="False" Padding="6,9"
+                                      ToolTip="複製所選圖片的完整文字（多選時依清單順序，每張前標檔名）"/>
+                              <Button x:Name="OcrSaveButton" Grid.Column="2" Content="存成 .txt…" Style="{StaticResource GhostButton}" Click="OnOcrSave" IsEnabled="False" Padding="6,9" ToolTip="Ctrl+S"/>
+                          </Grid>
+
+                          <TextBlock Text="全部圖片" FontSize="12" Foreground="{StaticResource MutedInkBrush}" Margin="0,16,0,6"/>
+                          <Grid>
+                              <Grid.ColumnDefinitions>
+                                  <ColumnDefinition Width="*"/>
+                                  <ColumnDefinition Width="8"/>
+                                  <ColumnDefinition Width="*"/>
+                              </Grid.ColumnDefinitions>
+                              <Button x:Name="OcrCopyAllButton" Content="複製全部" Style="{StaticResource GhostButton}" Click="OnOcrCopyAll" IsEnabled="False" Padding="6,9"
+                                      ToolTip="依清單順序複製所有已辨識圖片的文字，每張前面標上檔名"/>
+                              <Button x:Name="OcrSaveAllButton" Grid.Column="2" Content="全部存成 .txt" Style="{StaticResource GhostButton}" Click="OnOcrSaveAll" IsEnabled="False" Padding="6,9"
+                                      ToolTip="每張圖存一個同名 .txt，放在圖檔旁邊；貼上的圖片會先詢問要存到哪個資料夾"/>
+                          </Grid>
+
+                          <TextBlock Text="選項" FontSize="12" Foreground="{StaticResource MutedInkBrush}" Margin="0,20,0,8"/>
+                          <CheckBox x:Name="OcrMergeBox" Content="全文合併段落" IsChecked="True" Click="OnOcrMergeToggled"
+                                    ToolTip="勾選：同一段落折行的文字接成一段（適合貼到文件）；清單與表格列維持各自一行。&#x0a;不勾選：保留圖片上每一行的換行。&#x0a;影響複製全文與存成 .txt。"/>
+                          <CheckBox x:Name="OcrQualityBox" Content="最高精度辨識（較慢）" Margin="0,8,0,0" Click="OnQualityToggled"
+                                    ToolTip="勾選後每一行都用大模型辨識，速度會慢數倍。&#x0a;已辨識的圖片按「重新辨識」才會套用。"/>
+                          <CheckBox x:Name="OcrAutoOpenBox" Content="只加入一張圖時自動開啟檢視視窗" IsChecked="True" Margin="0,8,0,0"/>
+
+                          <TextBlock Text="清單" FontSize="12" Foreground="{StaticResource MutedInkBrush}" Margin="0,20,0,6"/>
+                          <Grid>
+                              <Grid.ColumnDefinitions>
+                                  <ColumnDefinition Width="*"/>
+                                  <ColumnDefinition Width="6"/>
+                                  <ColumnDefinition Width="*"/>
+                                  <ColumnDefinition Width="6"/>
+                                  <ColumnDefinition Width="*"/>
+                              </Grid.ColumnDefinitions>
+                              <Button Content="重新辨識" Style="{StaticResource GhostButton}" Click="OnOcrRetry" Padding="4,8" ToolTip="重新辨識所選圖片（例如改了「最高精度」之後）"/>
+                              <Button Grid.Column="2" Content="移除所選" Style="{StaticResource GhostButton}" Click="OnOcrRemove" Padding="4,8" ToolTip="Delete"/>
+                              <Button Grid.Column="4" Content="清空" Style="{StaticResource GhostButton}" Click="OnOcrClear" Padding="4,8"/>
+                          </Grid>
+                      </StackPanel>
+                  </ScrollViewer>
+              </Border>
+          </Grid>
+
+          <!-- ===== personal-data masking ===== -->
+          <Grid x:Name="MaskView" Grid.Column="1" Background="#0A0F18" Visibility="Collapsed">
+              <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="380"/>
+              </Grid.ColumnDefinitions>
+              <Grid Grid.Column="0" Margin="28,24,24,24">
+                  <Grid.RowDefinitions>
+                      <RowDefinition Height="Auto"/>
+                      <RowDefinition Height="Auto"/>
+                      <RowDefinition Height="Auto"/>
+                      <RowDefinition Height="*"/>
+                  </Grid.RowDefinitions>
+                  <StackPanel>
+                      <TextBlock Text="個資遮碼" FontSize="26" FontWeight="SemiBold"/>
+                      <TextBlock Text="找出 PDF、Word、Excel 裡的個人資料並整段遮蓋。PDF 的個資文字會從檔案中移除、掃描頁的影像會塗黑，不只是蓋一層黑框；原始檔不會更動。"
+                                 Foreground="{StaticResource MutedInkBrush}" FontSize="13" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                  </StackPanel>
+                  <Grid Grid.Row="1" Margin="0,18,0,0">
+                      <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*"/>
+                          <ColumnDefinition Width="14"/>
+                          <ColumnDefinition Width="*"/>
+                      </Grid.ColumnDefinitions>
+                      <Button Style="{StaticResource GhostButton}" Click="OnMaskPickFiles" Padding="16,14" HorizontalContentAlignment="Left">
+                          <StackPanel>
+                              <TextBlock Text="📄  單獨檔案…" FontSize="15" FontWeight="SemiBold"/>
+                              <TextBlock Text="可多選。遮碼後的新檔存在原檔旁：日期_原檔名" Foreground="{StaticResource MutedInkBrush}" FontSize="11.5" Margin="0,4,0,0"/>
+                          </StackPanel>
+                      </Button>
+                      <Button Grid.Column="2" Style="{StaticResource GhostButton}" Click="OnMaskPickFolder" Padding="16,14" HorizontalContentAlignment="Left">
+                          <StackPanel>
+                              <TextBlock Text="📁  整個資料夾…" FontSize="15" FontWeight="SemiBold"/>
+                              <TextBlock Text="資料夾內所有文件；新建「日期_資料夾名_個資遮碼」資料夾" Foreground="{StaticResource MutedInkBrush}" FontSize="11.5" Margin="0,4,0,0"/>
+                          </StackPanel>
+                      </Button>
+                  </Grid>
+                  <DockPanel Grid.Row="2" Margin="0,16,0,10">
+                      <CheckBox x:Name="MaskRecursiveBox" DockPanel.Dock="Right" Content="資料夾包含子資料夾" VerticalAlignment="Center" Click="OnMaskRecursiveToggled"
+                                ToolTip="勾選後子資料夾內的文件也會處理，輸出資料夾會保留相同的子資料夾結構"/>
+                      <TextBlock x:Name="MaskSourceText" Text="選擇檔案或資料夾，也可以直接拖進來。支援 PDF（含掃描檔）、Word（.docx／.doc）、Excel（.xlsx／.xls）。"
+                                 Foreground="#8DDFF1" FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                  </DockPanel>
+                  <Grid Grid.Row="3">
+                      <ListView x:Name="MaskList" SelectionMode="Extended" AllowDrop="True" ItemTemplate="{StaticResource MaskFileTemplate}"
+                                ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+                      <Border x:Name="MaskEmptyHint" BorderBrush="#334C68" BorderThickness="1" CornerRadius="12" Background="#0E1826" IsHitTestVisible="False">
+                          <TextBlock Text="⇣  把文件或資料夾拖到這裡" Foreground="#5F7290" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                      </Border>
+                  </Grid>
+              </Grid>
+              <Border Grid.Column="1" Background="#0F1724" BorderBrush="#1E2B40" BorderThickness="1,0,0,0">
+                  <Grid Margin="18,24">
+                      <Grid.RowDefinitions>
+                          <RowDefinition Height="*"/>
+                          <RowDefinition Height="Auto"/>
+                      </Grid.RowDefinitions>
+                      <ScrollViewer VerticalScrollBarVisibility="Auto">
+                          <StackPanel>
+                              <DockPanel>
+                                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                      <Button Content="全選" Style="{StaticResource GhostButton}" Click="OnMaskTypesAll" Padding="10,4" FontSize="11"/>
+                                      <Button Content="預設" Style="{StaticResource GhostButton}" Click="OnMaskTypesDefault" Padding="10,4" FontSize="11" Margin="6,0,0,0"/>
+                                  </StackPanel>
+                                  <TextBlock Text="要遮碼的個資" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                              </DockPanel>
+                              <TextBlock Text="點選切換；亮起的類型會被遮蓋。" Foreground="{StaticResource MutedInkBrush}" FontSize="12" Margin="0,4,0,12"/>
+                              <WrapPanel x:Name="MaskTypePanel"/>
+
+                              <TextBlock Text="自訂關鍵字" FontSize="13" FontWeight="SemiBold" Margin="0,14,0,4"/>
+                              <TextBlock Text="每行一個，例如規則認不出的姓名、案號、病歷號；出現就遮。" Foreground="{StaticResource MutedInkBrush}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                              <TextBox x:Name="MaskTermsBox" Style="{StaticResource FieldBox}" AcceptsReturn="True" Height="92" TextWrapping="Wrap"
+                                       VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"/>
+
+                              <TextBlock Text="選項" FontSize="13" FontWeight="SemiBold" Margin="0,16,0,8"/>
+                              <CheckBox x:Name="MaskOcrBox" Content="掃描頁用 OCR 找個資（較慢）" IsChecked="True"
+                                        ToolTip="PDF 的掃描頁沒有文字層，需要先辨識文字才能找到個資；取消勾選則掃描頁不處理（紀錄中會註明）。"/>
+                              <CheckBox x:Name="MaskKeepOriginalBox" Content="紀錄檔（CSV）包含原始個資內容" Margin="0,8,0,0" Click="OnMaskKeepOriginalToggled"
+                                        ToolTip="預設不記錄：CSV 只寫類型、頁碼、位置與遮碼後的前後文。&#x0a;勾選後 CSV 本身就成了個資檔，請妥善保管。"/>
+                              <Border Background="#121D2C" CornerRadius="8" Padding="12,10" Margin="0,16,0,0">
+                                  <TextBlock x:Name="MaskOutputHint" Foreground="#AEBCCD" FontSize="11.5" TextWrapping="Wrap"/>
+                              </Border>
+                          </StackPanel>
+                      </ScrollViewer>
+                      <StackPanel Grid.Row="1" Margin="0,14,0,0">
+                          <Button x:Name="MaskStartButton" Content="開始遮碼" Style="{StaticResource PrimaryButton}" Click="OnMaskStart" IsEnabled="False"/>
+                          <Grid Margin="0,8,0,0">
+                              <Grid.ColumnDefinitions>
+                                  <ColumnDefinition Width="*"/>
+                                  <ColumnDefinition Width="8"/>
+                                  <ColumnDefinition Width="*"/>
+                              </Grid.ColumnDefinitions>
+                              <Button x:Name="MaskOpenOutButton" Content="開啟輸出位置" Style="{StaticResource GhostButton}" Click="OnMaskOpenOutput" IsEnabled="False" Padding="6,9"/>
+                              <Button Grid.Column="2" Content="清除清單" Style="{StaticResource GhostButton}" Click="OnMaskClear" Padding="6,9"/>
+                          </Grid>
+                      </StackPanel>
+                  </Grid>
               </Border>
           </Grid>
         </Grid>

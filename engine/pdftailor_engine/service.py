@@ -204,6 +204,108 @@ class Session:
         except OcrUnavailable as ex:
             raise EngineError(str(ex)) from ex
 
+    # ---- personal data ----------------------------------------------------------------
+    def mask_file(self, path: str, out: str, types: list[str] | None = None, terms: list[str] | None = None,
+                  ocr: str = "auto", keep_original: bool = False, quality: str = "auto",
+                  progress: Progress | None = None) -> dict[str, Any]:
+        """Writes a copy of ``path`` (PDF, .docx, .xlsx) to ``out`` with personal data masked.
+
+        Works without an open PDF and leaves the open one alone. ``types``: keys of
+        ``pii.TYPES``; ``terms``: extra words to mask; ``keep_original``: the result lists
+        the masked values themselves (otherwise only their surroundings, masked)."""
+        from .masking import MaskError, mask_file as _mask
+
+        if not os.path.isfile(path):
+            raise EngineError(f"找不到檔案：{path}")
+        self._max_quality = quality == "max"
+        t0 = time.time()
+        try:
+            r = _mask(self, path, out, types, terms, ocr, progress)
+        except MaskError as ex:
+            self._drop(out)
+            raise EngineError(str(ex)) from ex
+        except BaseException:
+            self._drop(out)  # never leave a half-masked file where the masked one is expected
+            raise
+        result = r.to_json(keep_original)
+        result["seconds"] = round(time.time() - t0, 2)
+        return result
+
+    @staticmethod
+    def _drop(path: str) -> None:
+        try:
+            if os.path.isfile(path):
+                os.remove(path)
+        except OSError:
+            pass
+
+    # ---- pictures ---------------------------------------------------------------------
+    def ocr_image(self, path: str, quality: str = "auto", progress: Progress | None = None) -> dict[str, Any]:
+        """Reads the text of a picture file (PNG, JPEG, BMP, TIFF, WebP, GIF).
+
+        Works without an open PDF. A multi-page TIFF is read page by page, the pages
+        separated by a form feed in ``text`` and ``merged``.
+        """
+        from . import imagetext
+
+        def step(stage: str, f: float) -> None:
+            if progress is not None and progress(stage, f) is False:
+                raise Cancelled()
+
+        t0 = time.time()
+        if not os.path.isfile(path):
+            raise EngineError(f"找不到圖片：{path}")
+        step("load", 0.0)
+        try:
+            frames = imagetext.load_frames(path)
+        except ValueError as ex:
+            raise EngineError(str(ex)) from ex
+        self._max_quality = quality == "max"
+        texts: list[str] = []
+        merged: list[str] = []
+        lines_out: list[dict[str, Any]] = []
+        used = ""
+        for i, rgb in enumerate(frames):
+            step("ocr", 0.05 + 0.9 * i / len(frames))
+            prep = imagetext.prepare(rgb)
+            lines, used = self._read_picture(prep, quality)
+            lines = imagetext.to_original(lines, prep)
+            plain, joined = imagetext.layout(lines)
+            texts.append(plain)
+            merged.append(joined)
+            for l in sorted(lines, key=lambda l: (l.y + l.h / 2, l.x)):
+                if l.text.strip():
+                    lines_out.append({"frame": i + 1, "text": l.text, "x": round(l.x, 1), "y": round(l.y, 1),
+                                      "w": round(l.w, 1), "h": round(l.h, 1), "confidence": round(l.confidence, 1)})
+        images = imagetext.display_images(path, frames, lambda i: self._tmp(f"picture{i}", ".png"))
+        step("done", 1.0)
+        h, w = frames[0].shape[:2]
+        low = sum(1 for l in lines_out if 0 <= l["confidence"] < 80)
+        return {
+            "path": path, "width": int(w), "height": int(h), "frames": len(frames), "images": images,
+            "text": "\f".join(texts), "merged": "\f".join(merged), "lines": lines_out,
+            "lowConfidence": low, "engine": used, "seconds": round(time.time() - t0, 2),
+        }
+
+    def _read_picture(self, prep, quality: str) -> tuple[list[OcrLine], str]:
+        """OCR of a prepared picture; PP-OCR first, Tesseract if PP-OCR breaks on it."""
+        try:
+            engine = self._ocr_engine("auto", None, 1.0)
+            engine.dpi = 96.0 * prep.scale if prep.scale > 1 else 300.0
+            try:
+                return engine.recognize_page(prep.rgb), engine.name
+            except OcrUnavailable:
+                raise
+            except Exception as ex:
+                if engine is not self._rapid or find_tesseract() is None:
+                    raise
+                self._rapid, self._rapid_failed = None, f"{type(ex).__name__}: {ex}"
+                engine = TesseractOcr()
+                engine.dpi = 96.0 * prep.scale if prep.scale > 1 else 300.0
+                return engine.recognize_page(prep.rgb), engine.name
+        except OcrUnavailable as ex:
+            raise EngineError(str(ex)) from ex
+
     def analyze(
         self,
         page: int,

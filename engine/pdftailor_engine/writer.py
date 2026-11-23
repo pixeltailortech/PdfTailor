@@ -58,6 +58,8 @@ class ExportReport:
     notes: list[dict] = field(default_factory=list)  # {"block": id, "page": n, "note": str}
     erased: int = 0  # boxes whose content was rewritten out of the file
     erase_covered: int = 0  # boxes that could only be covered
+    glyphs_removed: int = 0  # glyphs cut out under boxes (masking)
+    whole_runs: int = 0  # text runs removed whole under boxes (font could not be measured)
 
     def note(self, edit: Edit, msg: str) -> None:
         self.notes.append({"block": edit.id, "page": edit.page, "note": msg})
@@ -71,6 +73,8 @@ class ExportReport:
             "notes": self.notes,
             "erased": self.erased,
             "eraseCovered": self.erase_covered,
+            "glyphsRemoved": self.glyphs_removed,
+            "wholeRuns": self.whole_runs,
         }
 
 
@@ -360,7 +364,10 @@ def write_edits(
     fonts: FontIndex | None = None,
     doc: PdfDoc | None = None,
     erases: list[Erase] | None = None,
+    erase_glyphs: bool = False,
 ) -> ExportReport:
+    """``erase_glyphs``: under the erase boxes cut out only the glyphs they cover (masking
+    personal data inside a sentence), instead of every text run that starts in them."""
     from reportlab.pdfgen import canvas as rl_canvas
 
     erase_by_page: dict[int, list[Erase]] = {}
@@ -424,7 +431,18 @@ def write_edits(
             if page_no in erase_by_page:
                 # boxes first: text edited on the same page is drawn over them
                 page_rgb = doc.render(page_no, scale)
-                er_res = erase_on_page(pdf, page, geom, page_rgb, scale, erase_by_page[page_no], c, _paint_patch)
+                if erase_glyphs:
+                    from .glyphredact import redact_glyphs
+
+                    boxes = []
+                    for er in erase_by_page[page_no]:
+                        ur = geom.display_rect_to_user(er.rect)
+                        boxes.append((ur.left, ur.bottom, ur.right, ur.top))
+                    gr = redact_glyphs(pdf, page, boxes)
+                    report.glyphs_removed += gr.glyphs
+                    report.whole_runs += gr.whole_runs
+                er_res = erase_on_page(pdf, page, geom, page_rgb, scale, erase_by_page[page_no], c, _paint_patch,
+                                       remove_text=not erase_glyphs)
                 report.erased += er_res.removed
                 report.erase_covered += er_res.covered
                 report.runs_removed += er_res.text_runs

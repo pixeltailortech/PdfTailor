@@ -14,7 +14,7 @@ namespace PdfTailor;
 // Left navigation rail (collapsible), the PDF merge page, and the shark-cursor toggle.
 public partial class MainWindow
 {
-    private enum Mode { Edit, Merge, Word, Pages }
+    private enum Mode { Edit, Merge, Word, Pages, Ocr, Mask }
 
     private const double NavWidth = 196;
 
@@ -93,6 +93,8 @@ public partial class MainWindow
         MergeView.Visibility = mode == Mode.Merge ? Visibility.Visible : Visibility.Collapsed;
         WordView.Visibility = mode == Mode.Word ? Visibility.Visible : Visibility.Collapsed;
         PagesView.Visibility = mode == Mode.Pages ? Visibility.Visible : Visibility.Collapsed;
+        OcrView.Visibility = mode == Mode.Ocr ? Visibility.Visible : Visibility.Collapsed;
+        MaskView.Visibility = mode == Mode.Mask ? Visibility.Visible : Visibility.Collapsed;
         EditToolbar.Visibility = edit ? Visibility.Visible : Visibility.Collapsed;
         EditRight.Visibility = edit ? Visibility.Visible : Visibility.Collapsed;
         EditTools.Visibility = edit ? Visibility.Visible : Visibility.Collapsed;
@@ -100,12 +102,24 @@ public partial class MainWindow
         NavMerge.Tag = mode == Mode.Merge ? "active" : null;
         NavWord.Tag = mode == Mode.Word ? "active" : null;
         NavPages.Tag = mode == Mode.Pages ? "active" : null;
-        SubTitle.Text = mode switch { Mode.Merge => "PDF 合併", Mode.Word => "PDF 轉 Word", Mode.Pages => "整理頁面", _ => "掃描 PDF 文字編輯" };
+        NavOcr.Tag = mode == Mode.Ocr ? "active" : null;
+        NavMask.Tag = mode == Mode.Mask ? "active" : null;
+        SubTitle.Text = mode switch { Mode.Merge => "PDF 合併", Mode.Word => "PDF 轉 Word", Mode.Pages => "整理頁面", Mode.Ocr => "圖片轉文字", Mode.Mask => "個資遮碼", _ => "掃描 PDF 文字編輯" };
         if (mode == Mode.Merge) SetStatus(_mergeFiles.Count == 0 ? "把要合併的 PDF 拖進來，或按「加入 PDF」。" : $"清單共 {_mergeFiles.Count} 份 PDF。");
         if (mode == Mode.Word)
         {
             UpdateWordView();
             SetStatus(_path == null ? "先開啟要轉換的 PDF。" : "選擇頁面範圍後按「轉成 Word」。");
+        }
+        if (mode == Mode.Mask)
+        {
+            UpdateMaskView();
+            SetStatus(_maskItems.Count == 0 ? "選擇要遮碼的檔案或資料夾，或直接拖進來。" : $"清單共 {_maskItems.Count} 個文件。");
+        }
+        if (mode == Mode.Ocr)
+        {
+            UpdateOcrView();
+            SetStatus(_ocrItems.Count == 0 ? "拖入圖片或資料夾、按 Ctrl+V 貼上截圖，或按「截圖辨識」。" : $"清單共 {_ocrItems.Count} 張圖片。");
         }
         if (mode == Mode.Pages)
         {

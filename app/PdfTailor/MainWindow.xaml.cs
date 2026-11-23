@@ -42,6 +42,8 @@ public partial class MainWindow : Window
         InitNavAndMerge();
         InitWord();
         InitPages();
+        InitOcr();
+        InitMask();
         foreach (var s in Symbols)
         {
             var b = new Button { Content = s, Style = (Style)FindResource("ChipButton"), ToolTip = "插入 " + s };
@@ -114,6 +116,7 @@ public partial class MainWindow : Window
         }
         _closing = true;
         _cts?.Cancel();
+        CleanupOcrClips();
         await _engine.DisposeAsync();
     }
 
@@ -127,12 +130,16 @@ public partial class MainWindow : Window
 
     private void OnDragOver(object sender, DragEventArgs e)
     {
-        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        bool ok = e.Data.GetDataPresent(DataFormats.FileDrop)
+                  || _mode == Mode.Ocr && (e.Data.GetDataPresent("PNG") || e.Data.GetDataPresent(DataFormats.Dib) || e.Data.GetDataPresent(DataFormats.Bitmap));
+        e.Effects = ok ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
 
     private async void OnDrop(object sender, DragEventArgs e)
     {
+        if (_mode == Mode.Ocr) { DropIntoOcr(e); return; }   // pictures queue up even while others are being read
+        if (_mode == Mode.Mask) { DropIntoMask(e); return; }
         if (_busy) return;
         if (_mode == Mode.Merge)
         {
@@ -543,6 +550,17 @@ public partial class MainWindow : Window
     {
         bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
         if (ctrl && e.Key == Key.M) { e.Handled = true; SetNavOpen(!_navOpen); return; }
+        if (_mode == Mode.Ocr)
+        {
+            if (OcrKey(e)) e.Handled = true;
+            return;
+        }
+        if (_mode == Mode.Mask)
+        {
+            if (e.Key == Key.Escape && _busy) { _cts?.Cancel(); e.Handled = true; }
+            else if (ctrl && e.Key == Key.O && !_busy) { OnMaskPickFiles(this, e); e.Handled = true; }
+            return;
+        }
         if (_mode == Mode.Word)
         {
             if (ctrl && e.Key == Key.O) { e.Handled = true; OnOpen(sender, e); }
@@ -723,7 +741,7 @@ public partial class MainWindow : Window
 
     private void ShowProgress(string stage, double f)
     {
-        if (!_busy) return;
+        if (!_busy || _mode is Mode.Ocr or Mode.Mask) return;   // these pages report per file themselves
         Progress.IsIndeterminate = false;
         Progress.Value = f;
         if (Stages.TryGetValue(stage, out var s)) SetStatus($"{s}…（Esc 取消）");
