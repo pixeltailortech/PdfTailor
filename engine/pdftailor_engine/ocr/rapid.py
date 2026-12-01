@@ -315,6 +315,30 @@ class RapidOcr(OcrEngine):
             segs = [(to_traditional(t[0]),) + t[1:] for t in segs]
         return merge_segments(segs)
 
+    # ---- single steps (SheetTailor finds the table itself and reads it cell by cell) ----
+    @property
+    def two_models(self) -> bool:
+        return self._fast is not None
+
+    def detect(self, rgb: np.ndarray) -> list[tuple[float, float, float, float]]:
+        """Where lines of text are, (x0, y0, x1, y1), without reading them; always the quick model."""
+        res = (self._fast or self._best)(self._bgr(rgb), use_det=True, use_cls=False, use_rec=False)
+        boxes = getattr(res, "boxes", None)
+        out = []
+        for b in boxes if boxes is not None else []:
+            b = np.asarray(b, dtype=float).reshape(-1, 2)
+            out.append((float(b[:, 0].min()), float(b[:, 1].min()), float(b[:, 0].max()), float(b[:, 1].max())))
+        return out
+
+    def read_line(self, rgb: np.ndarray, careful: bool = False) -> tuple[str, float]:
+        """One cut-out line as printed (no script conversion): (text, confidence 0..100).
+
+        ``careful`` asks the medium model; otherwise the small one reads it, when there is one.
+        """
+        engine = self._best if careful or self._fast is None else self._fast
+        text, conf = self._read_strip(engine, self._bgr(rgb))
+        return text, conf * 100.0
+
     def recognize_crop(self, rgb: np.ndarray) -> tuple[str, float]:
         bgr = self._bgr(rgb)
         quick = self._quick()

@@ -1,0 +1,34 @@
+<UserControl x:Class="SheetTailor.Views.MaskPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <CheckBox x:Name="OnBox" Style="{StaticResource SheetCheck}" Content="個資遮碼" HorizontalAlignment="Left"
+                  Focusable="False" Click="OnSwitch"
+                  ToolTip="只遮輸出的內容（剪貼簿、CSV、xlsx）；畫面上的表格保留原值"/>
+        <Border x:Name="Details" Visibility="Collapsed" Margin="0,8,0,0" Padding="10,8" CornerRadius="8"
+                BorderBrush="{StaticResource SheetLineBrush}" BorderThickness="1">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Margin="14,0,0,0" Width="230">
+                    <TextBlock Text="自訂姓名／關鍵字（一行一個）" FontSize="12"
+                               Foreground="{StaticResource SheetMutedBrush}"/>
+                    <TextBox x:Name="WordsBox" Style="{StaticResource FieldBox}"
+                             BorderBrush="{StaticResource SheetLineBrush}" AcceptsReturn="True" Height="58"
+                             Margin="0,4,0,0" Padding="8,4" FontSize="13" VerticalScrollBarVisibility="Auto"
+                             TextChanged="OnWords"/>
+                </StackPanel>
+                <StackPanel>
+                    <WrapPanel x:Name="Chips"/>
+                    <WrapPanel Margin="0,2,0,0">
+                        <CheckBox x:Name="LogBox" Style="{StaticResource SheetCheck}"
+                                  Content="xlsx 附「遮碼紀錄」工作表" Margin="0,0,16,0" VerticalAlignment="Center"
+                                  Focusable="False" Click="OnLog" ToolTip="只記類型和儲存格位置，不記原來的內容"/>
+                        <TextBlock x:Name="SummaryText" VerticalAlignment="Center" FontSize="12"/>
+                    </WrapPanel>
+                    <TextBlock Margin="0,6,0,0" FontSize="12" TextWrapping="Wrap"
+                               Foreground="{StaticResource SheetMutedBrush}"
+                               Text="依欄位名稱和內容格式判斷，整格或整段全遮；認不出的姓名請填在右邊。送出前請打開檔案看一遍。"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

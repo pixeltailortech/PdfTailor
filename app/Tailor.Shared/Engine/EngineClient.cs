@@ -4,7 +4,7 @@ using System.IO;
 using System.Text;
 using System.Text.Json.Nodes;
 
-namespace PdfTailor.Engine;
+namespace Tailor.Shared.Engine;
 
 /// <summary>An error reported by the engine. <see cref="Code"/> is "user" (show the
 /// message), "cancelled", "bad-request", "internal" or "engine-exited".</summary>
@@ -72,7 +72,7 @@ public sealed class EngineClient : IAsyncDisposable
     {
         if (IsRunning) return;
         var psi = Locate() ?? throw new EngineException("user",
-            "找不到 PdfTailor 引擎（engine\\pdftailor-engine.exe）。請重新執行 release.cmd 發行，或設定 PDFTAILOR_ENGINE。");
+            "找不到辨識引擎（engine\\pdftailor-engine.exe）。請重新執行 release.cmd 發行，或設定 PDFTAILOR_ENGINE。");
         psi.UseShellExecute = false;
         psi.RedirectStandardInput = true;
         psi.RedirectStandardOutput = true;

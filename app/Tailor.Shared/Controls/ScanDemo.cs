@@ -4,7 +4,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using Shapes = System.Windows.Shapes;
 
-namespace PdfTailor.Controls;
+namespace Tailor.Shared.Controls;
 
 /// <summary>
 /// The empty-state animation: a scanned page, a beam sweeping down it, and each line of

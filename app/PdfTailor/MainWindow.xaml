@@ -1,7 +1,7 @@
 <Window x:Class="PdfTailor.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:c="clr-namespace:PdfTailor.Controls"
+        xmlns:c="clr-namespace:Tailor.Shared.Controls;assembly=Tailor.Shared"
         Icon="Assets/PdfTailor.ico"
         Title="PdfTailor" Width="1360" Height="880" MinWidth="980" MinHeight="620"
         Background="#0B111B" WindowStartupLocation="CenterScreen"
@@ -105,8 +105,38 @@
                            MaxWidth="260" TextTrimming="CharacterEllipsis" ToolTip="{Binding StatusLabel}"/>
             </Grid>
         </DataTemplate>
+        <!-- GhostButton look, but shows any content (GhostButton's template only shows text) -->
+        <Style x:Key="CardButton" TargetType="Button" BasedOn="{StaticResource GhostButton}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bg" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="#2B3B55"/>
+                                <Setter TargetName="Bg" Property="BorderBrush" Value="#4D6A91"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="#172338"/>
+                                <Setter TargetName="Bg" Property="BorderBrush" Value="#28D7FF"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bg" Property="Background" Value="#151D2B"/>
+                                <Setter TargetName="Bg" Property="BorderBrush" Value="#29364C"/>
+                                <Setter Property="Foreground" Value="#8390A5"/>
+                                <Setter Property="Cursor" Value="Arrow"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- type chips: off = dark outline with grey text; on = deep teal fill, cyan border and tick, white text -->
         <Style x:Key="MaskChip" TargetType="ToggleButton">
-            <Setter Property="Foreground" Value="#C6D4EA"/>
             <Setter Property="FontSize" Value="12.5"/>
             <Setter Property="Margin" Value="0,0,8,8"/>
             <Setter Property="Cursor" Value="Hand"/>
@@ -115,20 +145,29 @@
                     <ControlTemplate TargetType="ToggleButton">
                         <Border x:Name="Bg" Background="#0C121D" BorderBrush="#2E4262" BorderThickness="1" CornerRadius="15" Padding="12,6">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock x:Name="Tick" Text="✓ " Visibility="Collapsed" Foreground="#03141A" FontWeight="Bold"/>
-                                <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}"/>
+                                <TextBlock x:Name="Tick" Text="✓ " Visibility="Collapsed" Foreground="#28D7FF" FontWeight="Bold"/>
+                                <TextBlock x:Name="Label" Text="{TemplateBinding Content}" Foreground="#A9B8D0"/>
                             </StackPanel>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bg" Property="BorderBrush" Value="#4D6A91"/>
+                                <Setter TargetName="Bg" Property="BorderBrush" Value="#5C7BA6"/>
+                                <Setter TargetName="Label" Property="Foreground" Value="#FFFFFF"/>
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Bg" Property="Background" Value="#28D7FF"/>
+                                <Setter TargetName="Bg" Property="Background" Value="#10405A"/>
                                 <Setter TargetName="Bg" Property="BorderBrush" Value="#28D7FF"/>
                                 <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
-                                <Setter Property="Foreground" Value="#03141A"/>
+                                <Setter TargetName="Label" Property="Foreground" Value="#FFFFFF"/>
+                                <Setter TargetName="Label" Property="FontWeight" Value="SemiBold"/>
                             </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsChecked" Value="True"/>
+                                    <Condition Property="IsMouseOver" Value="True"/>
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Bg" Property="Background" Value="#16506E"/>
+                            </MultiTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -677,13 +716,13 @@
                           <ColumnDefinition Width="14"/>
                           <ColumnDefinition Width="*"/>
                       </Grid.ColumnDefinitions>
-                      <Button Style="{StaticResource GhostButton}" Click="OnMaskPickFiles" Padding="16,14" HorizontalContentAlignment="Left">
+                      <Button Style="{StaticResource CardButton}" Click="OnMaskPickFiles" Padding="16,14" HorizontalContentAlignment="Stretch">
                           <StackPanel>
                               <TextBlock Text="📄  單獨檔案…" FontSize="15" FontWeight="SemiBold"/>
                               <TextBlock Text="可多選。遮碼後的新檔存在原檔旁：日期_原檔名" Foreground="{StaticResource MutedInkBrush}" FontSize="11.5" Margin="0,4,0,0"/>
                           </StackPanel>
                       </Button>
-                      <Button Grid.Column="2" Style="{StaticResource GhostButton}" Click="OnMaskPickFolder" Padding="16,14" HorizontalContentAlignment="Left">
+                      <Button Grid.Column="2" Style="{StaticResource CardButton}" Click="OnMaskPickFolder" Padding="16,14" HorizontalContentAlignment="Stretch">
                           <StackPanel>
                               <TextBlock Text="📁  整個資料夾…" FontSize="15" FontWeight="SemiBold"/>
                               <TextBlock Text="資料夾內所有文件；新建「日期_資料夾名_個資遮碼」資料夾" Foreground="{StaticResource MutedInkBrush}" FontSize="11.5" Margin="0,4,0,0"/>
@@ -732,6 +771,15 @@
                                         ToolTip="PDF 的掃描頁沒有文字層，需要先辨識文字才能找到個資；取消勾選則掃描頁不處理（紀錄中會註明）。"/>
                               <CheckBox x:Name="MaskKeepOriginalBox" Content="紀錄檔（CSV）包含原始個資內容" Margin="0,8,0,0" Click="OnMaskKeepOriginalToggled"
                                         ToolTip="預設不記錄：CSV 只寫類型、頁碼、位置與遮碼後的前後文。&#x0a;勾選後 CSV 本身就成了個資檔，請妥善保管。"/>
+                              <CheckBox x:Name="MaskSkipReviewBox" Content="略過姓名確認，直接輸出" Margin="0,8,0,0"
+                                        ToolTip="不勾選（建議）：掃描完先列出所有可能的姓名讓你確認、補漏，再輸出。&#x0a;勾選：只遮有欄位／稱謂／表格佐證、或統計上很可能的姓名，不再詢問。"/>
+                              <DockPanel Margin="0,10,0,0">
+                                  <Button x:Name="MaskForgetNamesButton" DockPanel.Dock="Right" Content="清除" Style="{StaticResource GhostButton}"
+                                          Click="OnMaskForgetNames" Padding="10,3" FontSize="11" IsEnabled="False"/>
+                                  <TextBlock x:Name="MaskRememberedText" Text="沒有記住的姓名。" Foreground="{StaticResource MutedInkBrush}" FontSize="11.5"
+                                             VerticalAlignment="Center" TextWrapping="Wrap"
+                                             ToolTip="在姓名確認畫面勾選「記住」的姓名，存在這台電腦，下次遮碼自動帶入。"/>
+                              </DockPanel>
                               <Border Background="#121D2C" CornerRadius="8" Padding="12,10" Margin="0,16,0,0">
                                   <TextBlock x:Name="MaskOutputHint" Foreground="#AEBCCD" FontSize="11.5" TextWrapping="Wrap"/>
                               </Border>

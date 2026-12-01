@@ -41,6 +41,7 @@ class Hit:
     start: int
     end: int
     text: str
+    source: str = ""  # for names: what said it was one ("標籤「立約人」", "姓名統計判斷", a confirmed list…)
 
     @property
     def label(self) -> str:
@@ -113,13 +114,6 @@ def ubn_valid(s: str) -> bool:
 _CJK = r"[㐀-鿿豈-﫿]"
 _SEP = r"\s*[：:]?\s*"
 
-_SURNAMES_2 = "歐陽 司馬 諸葛 上官 司徒 東方 皇甫 夏侯 尉遲 公孫 慕容 長孫 宇文 范姜 張簡 張廖 簡廖 周黃 江謝".split()
-_SURNAMES = set(
-    "陳林黃張李王吳劉蔡楊許鄭謝洪郭邱曾廖賴徐周葉蘇莊呂江何蕭羅高潘簡朱鍾游彭詹胡施沈余盧梁趙顏柯翁魏孫戴范方宋鄧杜傅侯曹薛丁卓阮馬董温溫唐藍石蔣古紀姚連馮歐程湯黃田康姜白汪鄒尤巫鐘黎涂龔嚴韓袁金童陸夏柳凃邵錢伍倪溫于譚駱熊任甘秦顧毛章史官萬俞雷粘饒張闕凌崔尹孔辛武辜陶段龍韋葛池孟褚殷麥賀賈莫文管關向包丘梅華利裴樊房全佘左花鄞鮑耿成符鄔明植邢屠祝湛冷郝喬卜邴麻鄺"
-)
-_NAME_STOP = set("君之的於為與及和等身電住地出性年手聯簽在是有已將或並請、，。；：:,.() （）「」\n\t ")
-_NAME_STOP2 = ("先生", "小姐", "女士", "同學", "老師", "醫師", "律師", "經理", "主任", "科長", "董事", "君")
-
 _NAME_LABELS = (
     r"姓\s*名|名\s*字|立約人|立書人|申請人|負責人|聯絡人|連絡人|承辦人|收件人|寄件人|被保險人|要保人|受益人|受款人|戶\s*名|"
     r"持卡人|代表人|保證人|借款人|當事人|委託人|受託人|監護人|法定代理人|緊急聯絡人|配偶|父親|母親|家長|學生姓名|員工姓名|"
@@ -154,45 +148,25 @@ _RE_ADDR = re.compile(
 )
 _RE_ADDR_CTX = re.compile(r"(?:地\s*址|住\s*址|戶籍(?:地址)?|通訊(?:地址|處)|居住地|送達地址)" + _SEP + "(" + _ROAD + _NUM_TAIL + ")")
 
-_RE_NAME_LABEL = re.compile("(?:" + _NAME_LABELS + r")(?:\s*[（(][^）)]{0,8}[）)])?" + _SEP)
-_RE_HONORIFIC = re.compile(r"(?=(?:先生|小姐|女士))")
-
-
-def _name_at(text: str, i: int) -> int:
-    """Length of a Chinese name starting at ``i`` (0 if none): a surname and one or two
-    given-name characters, stopping before words that cannot be part of a name."""
-    n = len(text)
-    if i < n - 1 and text[i : i + 2] in _SURNAMES_2:
-        base = 2
-    elif i < n and text[i] in _SURNAMES:
-        base = 1
-    else:
-        return 0
-    k = base
-    while (k < base + 2 and i + k < n and re.match(_CJK, text[i + k]) and text[i + k] not in _NAME_STOP
-           and not text.startswith(_NAME_STOP2, i + k)):
-        k += 1
-    if k == base:
-        return 0
-    # "王小明身分證…": a three-character name followed by more Chinese is still three characters;
-    # but "王小" + "姐" was caught by the stop list above.
-    return k
-
-
-def _add(hits: list[Hit], kind: str, text: str, start: int, end: int) -> None:
+def _add(hits: list[Hit], kind: str, text: str, start: int, end: int, source: str = "") -> None:
     while start < end and text[start].isspace():
         start += 1
     while end > start and text[end - 1].isspace():
         end -= 1
     if end > start:
-        hits.append(Hit(kind, start, end, text[start:end]))
+        hits.append(Hit(kind, start, end, text[start:end], source))
 
 
-def find(text: str, types: list[str] | None = None, terms: list[str] | None = None) -> list[Hit]:
+def find(text: str, types: list[str] | None = None, terms: list[str] | None = None,
+         names: dict[str, str] | None = None, given_only: bool = False) -> list[Hit]:
     """Personal data in ``text``: non-overlapping hits in reading order.
 
     ``types`` are keys of :data:`TYPES` (default :data:`DEFAULT_TYPES`); ``terms`` are
     words to mask wherever they appear (names the rules cannot know, case numbers…).
+
+    ``names``: the names a person confirmed (name → where it came from). When given, they
+    replace name detection: a candidate the reviewer unticked must not come back.
+    Otherwise names are detected (:func:`names.find_names`) and those sure enough masked.
     """
     want = set(DEFAULT_TYPES if types is None else types)
     t = fold(text)
@@ -251,17 +225,15 @@ def find(text: str, types: list[str] | None = None, terms: list[str] | None = No
         for m in _RE_ADDR_CTX.finditer(t):
             _add(hits, "address", text, m.start(1), m.end(1))
     if "name" in want:
-        for m in _RE_NAME_LABEL.finditer(t):
-            k = _name_at(t, m.end())
-            if k:
-                _add(hits, "name", text, m.end(), m.end() + k)
-        for m in _RE_HONORIFIC.finditer(t):
-            e = m.start()  # "王小明先生": try the longest name that ends right before the title
-            for size in (4, 3, 2):
-                s = e - size
-                if s >= 0 and _name_at(t, s) == size:
-                    _add(hits, "name", text, s, e)
-                    break
+        from . import names as nm
+
+        if names is None:
+            for h in nm.find_names(t):
+                if h.level == "high" or h.score >= nm.AUTO_SCORE:
+                    _add(hits, "name", text, h.start, h.end, h.source)
+        else:
+            for s, e, _name, source in nm.find_known(t, names, given_only):
+                _add(hits, "name", text, s, e, source)
     return _resolve(hits)
 
 
@@ -285,11 +257,11 @@ def _resolve(hits: list[Hit]) -> list[Hit]:
 
 # --------------------------------------------------------------------------- table columns
 _COLUMN = [
-    ("name", re.compile(r"^(?:" + _NAME_LABELS + r"|姓名|名字|中文姓名|英文姓名|聯絡人姓名|Name|NAME|name)$")),
-    ("birthday", re.compile(r"^(?:出生(?:年月日|日期)?|生日|Birthday|DOB)$")),
-    ("address", re.compile(r"^(?:地址|住址|戶籍地址|通訊地址|居住地址|聯絡地址|Address)$")),
-    ("phone", re.compile(r"^(?:電話|聯絡電話|住家電話|市話|室話|傳真|Tel|TEL|Phone)$")),
-    ("mobile", re.compile(r"^(?:手機|行動電話|手機號碼|Mobile)$")),
+    ("name", re.compile(r"^(?:" + _NAME_LABELS + r"|.{0,5}姓名|名字|英文姓名|Name|NAME|name)$")),
+    ("birthday", re.compile(r"^(?:.{0,4}出生(?:年月日|日期)?|.{0,4}生日|Birthday|DOB)$")),
+    ("address", re.compile(r"^(?:.{0,5}地址|.{0,4}住址|戶籍地|通訊處|Address)$")),
+    ("phone", re.compile(r"^(?:.{0,4}電話|市話|室話|傳真|Tel|TEL|Phone)$")),
+    ("mobile", re.compile(r"^(?:.{0,4}手機|行動電話|手機號碼|Mobile)$")),
     ("bank", re.compile(r"^(?:帳號|帳戶|銀行帳號|匯款帳號|存款帳號|Account)$")),
     ("passport", re.compile(r"^(?:護照號碼|護照號|護照)$")),
     ("nhi", re.compile(r"^(?:健保卡號|健保號碼)$")),
@@ -316,6 +288,25 @@ def looks_like_value(kind: str, cell: str) -> bool:
     if kind == "name":
         return bool(re.fullmatch(r"(?:" + _CJK + r"{2,4}|[A-Za-z][A-Za-z .,'-]{1,40})", c))
     return len(c) >= 4
+
+
+def forced_span(kind: str, cell: str) -> tuple[int, int] | None:
+    """The part of a cell under a personal-data header (or right of a label) that is the value:
+    all of it, or for names the name at its start ("王大明（範例作者）")."""
+    if looks_like_value(kind, cell):
+        return len(cell) - len(cell.lstrip()), len(cell.rstrip())
+    if kind == "name":
+        from . import names as nm
+
+        lead = len(cell) - len(cell.lstrip())
+        for h in nm.find_names(fold(cell)):
+            if h.start == lead:
+                return h.start, h.end
+            break
+        b = nm._best(fold(cell), lead, spaced=True)
+        if b and b[2] >= 0.2:
+            return lead, b[0]
+    return None
 
 
 # --------------------------------------------------------------------------- masking text

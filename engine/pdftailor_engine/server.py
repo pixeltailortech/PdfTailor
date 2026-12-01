@@ -125,13 +125,60 @@ class Server:
                     quality=str(args.get("quality", "auto")),
                 )
             elif cmd == "mask":
+                names = args.get("names")
+                if isinstance(names, list):  # [{"name": …, "source": …}] or ["王小明", …]
+                    names = {(n["name"] if isinstance(n, dict) else n): (n.get("source", "") if isinstance(n, dict) else "")
+                             for n in names}
                 result = s.mask_file(
                     args["path"], args["out"], types=args.get("types"), terms=args.get("terms"),
                     ocr=str(args.get("ocr", "auto")), keep_original=bool(args.get("keepOriginal", False)),
                     quality=str(args.get("quality", "auto")), progress=progress,
+                    names=names, given_only=bool(args.get("givenOnly", False)),
                 )
+            elif cmd == "maskScan":
+                result = s.mask_scan(args["path"], types=args.get("types"), terms=args.get("terms"),
+                                     ocr=str(args.get("ocr", "auto")), quality=str(args.get("quality", "auto")), progress=progress)
+            elif cmd == "maskCount":
+                result = s.mask_count(list(args.get("paths") or []), list(args.get("names") or []))
+            elif cmd == "maskForget":
+                result = s.mask_forget(args.get("paths"))
             elif cmd == "ocrImage":
                 result = s.ocr_image(args["path"], quality=str(args.get("quality", "auto")), progress=progress)
+            elif cmd == "tableScan":
+                result = s.table_scan(args["source"], quality=str(args.get("quality", "auto")),
+                                      roc_date=str(args.get("rocDate", "keep")), progress=progress)
+            elif cmd == "tablePdfInfo":
+                result = s.table_pdf_info(str(args["path"]))
+            elif cmd == "tablePdfRender":
+                result = s.table_pdf_render(str(args["path"]), list(args["pages"]),
+                                            dpi=float(args.get("dpi", 36)), progress=progress)
+            elif cmd == "tableNormalize":
+                result = s.table_normalize(args["table"], roc_date=str(args.get("rocDate", "keep")))
+            elif cmd == "tableEdit":
+                result = s.table_edit(args["table"], str(args["op"]), args,
+                                      roc_date=str(args.get("rocDate", "keep")))
+            elif cmd == "tableVerify":
+                result = s.table_verify(args["table"])
+            elif cmd == "tableChartOptions":
+                result = s.table_chart_options(args["table"], args.get("labelCol"), args.get("valueCols"))
+            elif cmd == "tableExport":
+                result = s.table_export(list(args["tables"]), str(args["format"]), out=args.get("out"),
+                                        roc_date=str(args.get("rocDate", "keep")), mask=args.get("mask"),
+                                        chart=args.get("chart"), mode=args.get("mode"),
+                                        source_column=bool(args.get("sourceColumn", False)))
+            elif cmd == "tableMerge":
+                result = s.table_merge(list(args["tables"]),
+                                       drop_repeated_header=bool(args.get("dropRepeatedHeader", True)),
+                                       keep_page_subtotal=bool(args.get("keepPageSubtotal", True)),
+                                       maps=args.get("maps"), roc_date=str(args.get("rocDate", "keep")))
+            elif cmd == "tableMaskPreview":
+                result = s.table_mask_preview(args["table"], args["mask"], roc_date=str(args.get("rocDate", "keep")))
+            elif cmd == "tableBatch":
+                result = s.table_batch(str(args["out"]), folder=args.get("folder"), paths=args.get("paths"),
+                                       mode=str(args.get("mode", "sheets")),
+                                       roc_date=str(args.get("rocDate", "keep")),
+                                       quality=str(args.get("quality", "auto")), progress=progress,
+                                       mask=args.get("mask"))
             elif cmd == "fonts":
                 result = s.fonts_list()
             elif cmd == "close":

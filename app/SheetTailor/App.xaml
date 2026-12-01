@@ -1,0 +1,16 @@
+<Application x:Class="SheetTailor.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             StartupUri="MainWindow.xaml">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <!-- the shared dark theme plus SheetTailor's colours (SHEETTAILOR.md 5.5) -->
+                <ResourceDictionary Source="Themes/Palette.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+            <!-- keep one implicit style here: WPF can skip the implicit styles of merged
+                 dictionaries when the application's own dictionary has none -->
+            <Style TargetType="{x:Type Window}"/>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

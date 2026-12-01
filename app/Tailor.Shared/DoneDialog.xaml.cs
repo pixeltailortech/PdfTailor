@@ -1,12 +1,16 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Media;
 
-namespace PdfTailor;
+namespace Tailor.Shared;
 
 public partial class DoneDialog : Window
 {
     private readonly string _path;
+
+    /// <summary>The running program's name, for message box titles.</summary>
+    private static string AppName => Assembly.GetEntryAssembly()?.GetName().Name ?? "";
 
     public DoneDialog(string path, int modified, bool verified, string? auditPath = null, string? auditError = null)
     {
@@ -52,13 +56,13 @@ public partial class DoneDialog : Window
     private void OnOpenFile(object sender, RoutedEventArgs e)
     {
         try { Process.Start(new ProcessStartInfo(_path) { UseShellExecute = true }); }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "PdfTailor"); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, AppName); }
     }
 
     private void OnOpenFolder(object sender, RoutedEventArgs e)
     {
         try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{_path}\"") { UseShellExecute = true }); }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "PdfTailor"); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, AppName); }
     }
 
     private void OnClose(object sender, RoutedEventArgs e) => Close();

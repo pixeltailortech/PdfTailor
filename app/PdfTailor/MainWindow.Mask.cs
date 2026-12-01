@@ -48,6 +48,7 @@ public partial class MainWindow
         _maskItems.CollectionChanged += (_, _) => UpdateMaskView();
         MaskTermsBox.TextChanged += (_, _) => UpdateMaskView();
         UpdateMaskView();
+        UpdateRememberedText();
     }
 
     private void OnNavMask(object sender, RoutedEventArgs e) => SetMode(Mode.Mask);
@@ -204,9 +205,14 @@ public partial class MainWindow
         var csvFiles = new List<string>();
         int done = 0, failed = 0, total = 0;
         bool cancelled = false;
+
+        // ---- 1. scan: read every file once, collect the possible names ------------------
+        var cands = new Dictionary<string, NameCandidate>(StringComparer.Ordinal);
+        var others = new Dictionary<string, int>();
+        bool scanFinished = false;
         try
         {
-            await Run("個資遮碼中…", async ct =>
+            await Run("掃描個資中…", async ct =>
             {
                 for (int i = 0; i < _maskItems.Count; i++)
                 {
@@ -214,7 +220,111 @@ public partial class MainWindow
                     var it = _maskItems[i];
                     Progress.IsIndeterminate = false;
                     Progress.Value = (double)i / _maskItems.Count;
-                    SetStatus($"遮碼第 {i + 1} / {_maskItems.Count} 個：{it.Name}…（Esc 取消）");
+                    SetStatus($"掃描第 {i + 1} / {_maskItems.Count} 個：{it.Name}…（Esc 取消）");
+                    it.State = MaskState.Running;
+                    MaskList.ScrollIntoView(it);
+                    try
+                    {
+                        var src = await PrepareSourceAsync(it);
+                        var r = (await _engine.CallAsync("maskScan", new JsonObject
+                        {
+                            ["path"] = src, ["types"] = JsonStrings(types), ["terms"] = JsonStrings(terms),
+                            ["ocr"] = ocr ? "auto" : "off", ["quality"] = OcrQuality,
+                        }, ct))!.AsObject();
+                        foreach (var n in r["names"] as JsonArray ?? new JsonArray())
+                        {
+                            if (n is null) continue;
+                            var c = new NameCandidate(n["name"]!.GetValue<string>(), n["source"]?.GetValue<string>() ?? "",
+                                                      n["score"]?.GetValue<double>() ?? 0, n["level"]?.GetValue<string>() ?? "medium");
+                            if (!cands.TryGetValue(c.Name, out var old) || c.Rank < old.Rank || c.Rank == old.Rank && c.Score > old.Score)
+                                cands[c.Name] = c;
+                        }
+                        foreach (var kv in r["counts"] as JsonObject ?? new JsonObject())
+                            others[kv.Key] = others.GetValueOrDefault(kv.Key) + (kv.Value?.GetValue<int>() ?? 0);
+                        it.State = MaskState.Scanned;
+                    }
+                    catch (EngineException ex) when (ex.Code == "cancelled") { it.State = MaskState.Pending; throw; }
+                    catch (OperationCanceledException) { it.State = MaskState.Pending; throw; }
+                    catch (Exception ex) when (ex is EngineException or IOException or UnauthorizedAccessException or InvalidOperationException or OfficeConvertException)
+                    {
+                        it.Fail(ex.Message);
+                        failed++;
+                        rows.Add(Row(it, "", "", "", "", "", "", keep ? "" : null, "", "失敗：" + ex.Message));
+                    }
+                }
+                scanFinished = true;
+            }, showBeam: false);
+        }
+        catch (OperationCanceledException) { }
+        var scannedItems = _maskItems.Where(i => i.State == MaskState.Scanned).ToList();
+        if (!scanFinished || scannedItems.Count == 0)
+        {
+            await EndMaskRun();
+            foreach (var it in _maskItems.Where(i => i.State is MaskState.Running or MaskState.Scanned)) it.State = MaskState.Pending;
+            RemoveIfEmpty(outRoot);
+            if (!scanFinished) SetStatus("已取消，沒有輸出任何檔案。");
+            else if (failed > 0) SetStatus($"{failed} 個檔案無法讀取，沒有輸出。");
+            return;
+        }
+
+        // ---- 2. review the names ------------------------------------------------------
+        Dictionary<string, string>? approved = null;
+        bool givenOnly = false;
+        if (types.Contains("name"))
+        {
+            var paths = scannedItems.Select(i => i.WorkPath!).ToList();
+            foreach (var n in LoadRemembered())
+                if (!cands.ContainsKey(n)) cands[n] = new NameCandidate(n, "記住的名單", 1, "remembered");
+            try { await FillCounts(paths, cands.Values); }
+            catch (EngineException ex) { SetStatus("姓名統計失敗：" + ex.Message); }
+            foreach (var k in cands.Where(kv => kv.Value.Level == "remembered" && kv.Value.Count == 0).Select(kv => kv.Key).ToList())
+                cands.Remove(k);
+            foreach (var c in cands.Values) c.Checked = c.Level is "high" or "remembered" || c.Score >= 0.75;
+
+            if (MaskSkipReviewBox.IsChecked == true)
+            {
+                approved = cands.Values.Where(c => c.Checked).ToDictionary(c => c.Name, c => c.Source);
+            }
+            else
+            {
+                var labels = MaskTypes.ToDictionary(t => t.Key, t => t.Label);
+                var intro = $"掃描 {scannedItems.Count} 個檔案，找到 {cands.Count} 個可能的姓名。" +
+                              (others.Count > 0 ? "其他個資（會自動遮蓋）：" + string.Join("、", others.Select(kv => $"{labels.GetValueOrDefault(kv.Key, kv.Key)} {kv.Value}")) + "。" : "") +
+                              "\n綠色「確定」有欄位、稱謂或表格佐證；黃色是依台灣姓名統計判斷，請看前後文確認。";
+                async Task<NameCandidate?> Lookup(string name)
+                {
+                    var c = new NameCandidate(name, "使用者新增", 1, "manual");
+                    try { await FillCounts(paths, new[] { c }); }
+                    catch (EngineException ex) { MessageBox.Show(this, ex.Message, "PdfTailor"); return null; }
+                    return c;
+                }
+                var dlg = new MaskReviewWindow(cands.Values, intro, Lookup, _maskFolder ?? "") { Owner = this };
+                if (dlg.ShowDialog() != true)
+                {
+                    await EndMaskRun();
+                    foreach (var it in scannedItems) it.State = MaskState.Pending;
+                    RemoveIfEmpty(outRoot);
+                    SetStatus("已取消，沒有輸出任何檔案。");
+                    return;
+                }
+                approved = dlg.Approved.ToDictionary(c => c.Name, c => c.Source);
+                givenOnly = dlg.GivenOnly;
+                if (dlg.Remember && approved.Count > 0) SaveRemembered(approved.Keys);
+            }
+        }
+
+        // ---- 3. write the masked copies ---------------------------------------------------
+        try
+        {
+            await Run("個資遮碼中…", async ct =>
+            {
+                for (int i = 0; i < scannedItems.Count; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var it = scannedItems[i];
+                    Progress.IsIndeterminate = false;
+                    Progress.Value = (double)i / scannedItems.Count;
+                    SetStatus($"遮碼第 {i + 1} / {scannedItems.Count} 個：{it.Name}…（Esc 取消）");
                     it.State = MaskState.Running;
                     MaskList.ScrollIntoView(it);
 
@@ -224,7 +334,7 @@ public partial class MainWindow
                     try
                     {
                         Directory.CreateDirectory(outDir);
-                        var r = await MaskOneAsync(it, outPath, types, terms, ocr, keep, ct);
+                        var r = await MaskOneAsync(it, outPath, types, terms, ocr, keep, approved, givenOnly, ct);
                         it.Done(outPath, r);
                         total += it.Count;
                         done++;
@@ -251,8 +361,9 @@ public partial class MainWindow
         catch (OperationCanceledException) { cancelled = true; }
         finally
         {
-            foreach (var it in _maskItems.Where(i => i.State == MaskState.Running)) it.State = MaskState.Pending;
+            foreach (var it in _maskItems.Where(i => i.State is MaskState.Running or MaskState.Scanned)) it.State = MaskState.Pending;
             if (_maskItems.Any(i => i.State == MaskState.Pending && i.Count < 0)) cancelled = true;
+            await EndMaskRun();
             UpdateMaskView();
         }
 
@@ -284,47 +395,136 @@ public partial class MainWindow
         }
     }
 
-    private async Task<JsonObject> MaskOneAsync(MaskItem it, string outPath, List<string> types, List<string> terms, bool ocr, bool keep, CancellationToken ct)
+    /// <summary>The file the engine reads: the original, or for .doc/.xls an Open XML copy made
+    /// once through the installed Office and reused by the scan and the masking.</summary>
+    private async Task<string> PrepareSourceAsync(MaskItem it)
+    {
+        if (it.WorkPath != null) return it.WorkPath;
+        var ext = Path.GetExtension(it.FullPath).ToLowerInvariant();
+        if (ext is not (".doc" or ".xls"))
+            return it.WorkPath = it.FullPath;
+        var tmp = Path.Combine(Path.GetTempPath(), "PdfTailor", "mask", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmp);
+        it.TempDir = tmp;
+        var conv = Path.Combine(tmp, Path.GetFileNameWithoutExtension(it.Name) + (ext == ".doc" ? ".docx" : ".xlsx"));
+        SetStatus($"以 Microsoft {(ext == ".doc" ? "Word" : "Excel")} 轉換舊格式：{it.Name}…");
+        await OfficeConvert.ToOpenXmlAsync(it.FullPath, conv);
+        return it.WorkPath = conv;
+    }
+
+    private static JsonArray JsonStrings(IEnumerable<string> items) =>
+        new(items.Select(t => (JsonNode)JsonValue.Create(t)!).ToArray());
+
+    private async Task<JsonObject> MaskOneAsync(MaskItem it, string outPath, List<string> types, List<string> terms, bool ocr, bool keep,
+                                                Dictionary<string, string>? names, bool givenOnly, CancellationToken ct)
     {
         var ext = Path.GetExtension(it.FullPath).ToLowerInvariant();
         bool legacy = ext is ".doc" or ".xls";
-        string src = it.FullPath, dst = outPath, tmpIn = "", tmpOut = "";
+        var src = await PrepareSourceAsync(it);
+        var dst = legacy ? Path.Combine(it.TempDir!, "masked" + Path.GetExtension(src)) : outPath;
+        var args = new JsonObject
+        {
+            ["path"] = src, ["out"] = dst, ["ocr"] = ocr ? "auto" : "off", ["keepOriginal"] = keep, ["quality"] = OcrQuality,
+            ["types"] = JsonStrings(types), ["terms"] = JsonStrings(terms), ["givenOnly"] = givenOnly,
+        };
+        if (names != null)
+            args["names"] = new JsonArray(names.Select(kv => (JsonNode)new JsonObject { ["name"] = kv.Key, ["source"] = kv.Value }).ToArray());
+        var r = (await _engine.CallAsync("mask", args, ct))!.AsObject();
         if (legacy)
         {
-            // through the installed Word/Excel: old binary format → Open XML → masked → old format
-            var tmp = Path.Combine(Path.GetTempPath(), "PdfTailor", "mask", Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(tmp);
-            tmpIn = Path.Combine(tmp, Path.GetFileNameWithoutExtension(it.Name) + (ext == ".doc" ? ".docx" : ".xlsx"));
-            tmpOut = Path.Combine(tmp, "masked" + Path.GetExtension(tmpIn));
-            SetStatus($"以 Microsoft {(ext == ".doc" ? "Word" : "Excel")} 轉換舊格式：{it.Name}…");
-            await OfficeConvert.ToOpenXmlAsync(src, tmpIn);
-            src = tmpIn;
-            dst = tmpOut;
+            await OfficeConvert.ToLegacyAsync(dst, outPath);
+            var note = $"舊格式（{ext}）經 Microsoft Office 轉換後遮碼，再存回 {ext}。";
+            if (r["notes"] is JsonArray na) na.Add(note);
+            else r["notes"] = new JsonArray(JsonValue.Create(note));
         }
+        return r;
+    }
+
+    // ---- names: scan results, the review, the remembered list ---------------------------
+    private static string RememberedPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PdfTailor", "mask-names.txt");
+
+    private static List<string> LoadRemembered()
+    {
         try
         {
-            var args = new JsonObject
-            {
-                ["path"] = src, ["out"] = dst, ["ocr"] = ocr ? "auto" : "off", ["keepOriginal"] = keep, ["quality"] = OcrQuality,
-                ["types"] = new JsonArray(types.Select(t => (JsonNode)JsonValue.Create(t)!).ToArray()),
-                ["terms"] = new JsonArray(terms.Select(t => (JsonNode)JsonValue.Create(t)!).ToArray()),
-            };
-            var r = (await _engine.CallAsync("mask", args, ct))!.AsObject();
-            if (legacy)
-            {
-                await OfficeConvert.ToLegacyAsync(tmpOut, outPath);
-                var note = $"舊格式（{ext}）經 Microsoft Office 轉換後遮碼，再存回 {ext}。";
-                if (r["notes"] is JsonArray na) na.Add(note);
-                else r["notes"] = new JsonArray(JsonValue.Create(note));
-            }
-            return r;
+            return File.Exists(RememberedPath)
+                ? File.ReadAllLines(RememberedPath).Select(l => l.Trim()).Where(l => l.Length >= 2).Distinct().ToList()
+                : new List<string>();
         }
-        finally
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return new List<string>(); }
+    }
+
+    private void SaveRemembered(IEnumerable<string> names)
+    {
+        try
         {
-            if (legacy)
+            var all = LoadRemembered().Union(names).Distinct().OrderBy(n => n, StringComparer.Ordinal).ToList();
+            Directory.CreateDirectory(Path.GetDirectoryName(RememberedPath)!);
+            File.WriteAllLines(RememberedPath, all, new UTF8Encoding(true));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SetStatus($"姓名清單無法儲存：{ex.Message}");
+        }
+        UpdateRememberedText();
+    }
+
+    private void UpdateRememberedText()
+    {
+        if (MaskRememberedText == null) return;
+        int n = LoadRemembered().Count;
+        MaskRememberedText.Text = n == 0 ? "沒有記住的姓名。" : $"已記住 {n} 個姓名，遮碼時會自動帶入。";
+        MaskForgetNamesButton.IsEnabled = n > 0;
+    }
+
+    private void OnMaskForgetNames(object sender, RoutedEventArgs e)
+    {
+        var r = MessageBox.Show(this, "要清除這台電腦上記住的姓名清單嗎？", "PdfTailor", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (r != MessageBoxResult.Yes) return;
+        try { File.Delete(RememberedPath); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { SetStatus(ex.Message); }
+        UpdateRememberedText();
+    }
+
+    /// <summary>Counts and contexts for every candidate, across all scanned files.</summary>
+    private async Task FillCounts(List<string> paths, IEnumerable<NameCandidate> cands)
+    {
+        var list = cands.ToList();
+        if (list.Count == 0 || paths.Count == 0) return;
+        var r = (await _engine.CallAsync("maskCount", new JsonObject { ["paths"] = JsonStrings(paths), ["names"] = JsonStrings(list.Select(c => c.Name)) }))!.AsObject();
+        var map = r["names"] as JsonObject;
+        foreach (var c in list)
+        {
+            if (map?[c.Name] is not JsonObject n) continue;
+            c.Count = n["count"]?.GetValue<int>() ?? 0;
+            c.Files = (n["files"] as JsonObject)?.ToDictionary(kv => kv.Key, kv => kv.Value?.GetValue<int>() ?? 0) ?? new();
+            c.Contexts = (n["contexts"] as JsonArray ?? new JsonArray()).Where(x => x != null).Select(x => new NameContext(
+                x!["path"]?.GetValue<string>() ?? "", x["page"]?.GetValue<string>() ?? "", x["location"]?.GetValue<string>() ?? "",
+                x["context"]?.GetValue<string>() ?? "")).ToList();
+        }
+    }
+
+    private static void RemoveIfEmpty(string? dir)
+    {
+        try
+        {
+            if (dir != null && Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>The engine drops the text it kept for the review; converted copies are deleted.</summary>
+    private async Task EndMaskRun()
+    {
+        try { await _engine.CallAsync("maskForget"); } catch (EngineException) { /* the engine forgets on exit anyway */ }
+        foreach (var it in _maskItems)
+        {
+            if (it.TempDir != null)
             {
-                try { Directory.Delete(Path.GetDirectoryName(tmpIn)!, true); } catch { /* temp: best effort */ }
+                try { Directory.Delete(it.TempDir, true); } catch { /* temp: best effort */ }
             }
+            it.TempDir = null;
+            it.WorkPath = null;
         }
     }
 
@@ -448,7 +648,7 @@ public partial class MainWindow
     }
 }
 
-public enum MaskState { Pending, Running, Done, Failed }
+public enum MaskState { Pending, Running, Scanned, Done, Failed }
 
 /// <summary>One document on the masking page.</summary>
 public sealed class MaskItem : INotifyPropertyChanged
@@ -474,6 +674,8 @@ public sealed class MaskItem : INotifyPropertyChanged
     public string Relative { get; }
     public string Kind { get; }
     public string? OutPath { get; private set; }
+    public string? WorkPath { get; set; }   // what the engine reads (an Open XML copy for .doc/.xls)
+    public string? TempDir { get; set; }
     public int Count { get; private set; } = -1;
     public bool Warning { get; private set; }
     private string _detail = "";
@@ -522,6 +724,7 @@ public sealed class MaskItem : INotifyPropertyChanged
     {
         MaskState.Pending => Count < 0 ? "等待處理" : "",
         MaskState.Running => "處理中…",
+        MaskState.Scanned => "已掃描，等待確認姓名",
         MaskState.Done => (Warning ? "⚠ " : "") + _detail,
         MaskState.Failed => "失敗：" + _error,
         _ => "",
@@ -539,7 +742,7 @@ public sealed class MaskItem : INotifyPropertyChanged
 
     public Brush StatusBrush => State switch
     {
-        MaskState.Running => Cyan,
+        MaskState.Running or MaskState.Scanned => Cyan,
         MaskState.Done => Warning ? Amber : Count > 0 ? Green : Muted,
         MaskState.Failed => Red,
         _ => Muted,

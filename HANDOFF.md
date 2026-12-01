@@ -122,17 +122,22 @@ D:\AI\Project\PdfTailor
 
 ## 4. WPF 外殼（`app\PdfTailor`，程式碼已寫、未編譯）
 
+> 2026-12-01 起，兩個外殼（PdfTailor、之後的 SheetTailor）共用的部分放在 `app\Tailor.Shared`（WPF 類別庫，無 NuGet）：
+> `Themes\Dark.xaml`、`Controls\`、`Engine\EngineClient.cs`、`DoneDialog.*`。各程式的 `App.xaml` 以
+> `/Tailor.Shared;component/Themes/Dark.xaml` 合併主題，隱含的 Window 樣式仍寫在各自的 `App.xaml`。
+> 改共用檔案會同時影響兩個程式。
+
 | 檔案 | 內容 |
 |---|---|
 | `PdfTailor.csproj` | net9.0-windows10.0.19041.0、單檔自含 win-x64、無 NuGet 套件 |
-| `App.xaml` | 直接複製 DocumentTailor 的深色主題（含看得清楚的下拉選單），加上 StyleToggle、ChipButton、FieldBox、ProgressBar、ToolTip |
-| `Engine/EngineClient.cs` | 啟動引擎（順序：`PDFTAILOR_ENGINE` → `engine\pdftailor-engine.exe` → 開發時往上找 `engine\pdftailor_engine`，用 `.venv-build\Scripts\python.exe` 或 `py -3 -m pdftailor_engine`）、JSON Lines、id 配對、進度事件、CancellationToken → cancel、stderr 尾端附在錯誤訊息 |
+| `App.xaml`（內容在 `Tailor.Shared\Themes\Dark.xaml`） | 直接複製 DocumentTailor 的深色主題（含看得清楚的下拉選單），加上 StyleToggle、ChipButton、FieldBox、ProgressBar、ToolTip |
+| `Tailor.Shared\Engine\EngineClient.cs` | 啟動引擎（順序：`PDFTAILOR_ENGINE` → `engine\pdftailor-engine.exe` → 開發時往上找 `engine\pdftailor_engine`，用 `.venv-build\Scripts\python.exe` 或 `py -3 -m pdftailor_engine`）、JSON Lines、id 配對、進度事件、CancellationToken → cancel、stderr 尾端附在錯誤訊息 |
 | `Engine/BlockVm.cs` | 一行文字的 VM（原值 + 修改值），`ToEditJson()` 產生引擎要的 edit |
 | `MainWindow.*` | 頁面檢視（PNG + 文字框疊層：藍=可編輯、黃虛線=低信心、綠=已修改、青=選取；已修改行會即時以近似字型顯示新字）、右側屬性面板（文字、原文、符號列 ■□●○▲△▼▽◆◇※「」『』☑☐✓→、字型、字級 ± 依 Office 級數、B/I、顏色色票+HEX、對齊、舊字背景：自動修補/純色/不覆蓋、提示）、縮放、換頁、重新辨識此頁、拖放開檔、Esc 取消、Tab 換行、Ctrl+B/I、分析時頁面上的掃描光束動畫、未輸出修改的關閉提醒 |
 | `PreviewWindow.*` | **輸出前預覽**：原始/修改後左右並排（或只看其一），列出字型替代/缺字/超寬提示；「確定輸出」才存檔 |
-| `DoneDialog.*` | **輸出完成**提示框（開啟檔案 / 開啟資料夾 / 完成；驗證失敗顯示黃色警告） |
-| `Controls/ScanDemo.cs` | 空狀態英雄動畫：掃描光束掃過文件、每行變成可編輯框、標題被「改寫」；關閉系統動畫時靜態顯示；隱藏時暫停 |
-| `Controls/DotMatrixSharkCursor.cs` | 從 `D:\AI\skills\dsh\desktop-shark-cursor\src` 複製，只改 namespace 為 `PdfTailor.Controls`；XAML 最後一個子元素、RowSpan=3、Loaded 時 `Attach(this)` |
+| `Tailor.Shared\DoneDialog.*` | **輸出完成**提示框（開啟檔案 / 開啟資料夾 / 完成；驗證失敗顯示黃色警告） |
+| `Tailor.Shared\Controls\ScanDemo.cs` | 空狀態英雄動畫：掃描光束掃過文件、每行變成可編輯框、標題被「改寫」；關閉系統動畫時靜態顯示；隱藏時暫停 |
+| `Tailor.Shared\Controls\DotMatrixSharkCursor.cs` | 從 `D:\AI\skills\dsh\desktop-shark-cursor\src` 複製，只改 namespace 為 `Tailor.Shared.Controls`；XAML 最後一個子元素、RowSpan=3、Loaded 時 `Attach(this)` |
 
 ## 5. 已知問題 / 下一步（建議順序）
 
@@ -733,3 +738,66 @@ tessdata_best 在此樣本反而較差（CER 13.8%、慢 2.4 倍），維持 fas
 - WPF：`MainWindow.Mask.cs`（佇列、命名、CSV：UTF-8 BOM、公式注入防護、未發現／失敗／不支援檔都有列）、`OfficeConvert.cs`（late-bound COM，STA 執行緒，隱藏、關閉提示、假密碼避免卡對話框；.doc→docx 16／回存 0，.xls→xlsx 51／回存 56）。輸出命名：檔案＝原檔旁 `yyyyMMdd_原檔名` ＋ `yyyyMMdd_原檔名_遮碼紀錄.csv`；資料夾＝旁邊新建 `yyyyMMdd_資料夾名_個資遮碼\`（保留子資料夾結構）＋ `遮碼紀錄.csv`；重名加 (2)。
 - 測試：`tests/test_masking.py`（偵測規則、Word 跨 run／表格欄／頁首／追蹤刪除／mailto、Excel 共用字串／欄位／數值卡號／樞紐快取、PDF 逐字移除與黑框、只在要求時回傳原值、掃描 PDF 以 OCR 塗黑）、`test_server.py::test_mask_command_writes_a_masked_copy`；以 `D:\AI\Test\九份一日遊.pdf` 實測（Microsoft Print to PDF、CID 字型）24 處自訂詞逐字移除，其餘文字不變。pytest 207 項通過。**WPF 端未經編譯**。
 - 已知限制：PDF 內表格的「姓名」欄（無結構）只能靠標籤或自訂關鍵字；書籤標題、附件、PDF 內嵌圖片中的文字（非掃描頁）、Word/Excel 內嵌圖片不處理；Excel 樞紐快取只遮 `<s v>`。
+
+## 追加（2026-11-30）：個資遮碼——台灣中文姓名辨識改善＋姓名確認畫面
+- 使用者決定：不加新套件（CKIP GPL-3.0、HanLP 模型 CC BY-NC-SA、jieba 繁中弱，皆不用）；規則＋全文／整批擴散＋依台灣姓名統計評分；掃描後讓使用者確認姓名再輸出；「只遮名字」與「記住名字」預設關閉。
+- `twnames.py`（新）：內政部姓氏人數（前 20 實數、21–100 依冪律內插、罕見姓、複姓張簡／歐陽／范姜…）、常見名字（TOP_GIVEN）、名字用字分級（TIER_A／B）、非名字字與常見詞（COMMON_WORDS，已剔除像人名的詞）。
+- `names.py`（新）：`find_names(text)` → `NameHit(start,end,name,source,score,level)`。high＝欄位標籤（含法律角色、受文者、職稱）、稱謂在後（不含「君」；可隔一空白）、身分證號在後、、與和及的名單延續、原住民「・」名、英文名；medium＝統計判斷（左右邊界、`_STOP`、`_RIGHT_WORDS`）。分數＝姓氏權重×名字字權重平均，TOP_GIVEN 加分、開頭是常見詞 ×0.15、單名 ×0.75。`AUTO_SCORE=0.75`、`MIN_SCORE=0.45`。`find_known(text,names,given_only)` 比對已確認姓名（字間可有空白；只遮名字時「小明」需一側有邊界且前面不是姓）。
+- `pii.py`：姓名改用 `names`；`Hit.source`；`_COLUMN` 放寬（聯絡人姓名、通訊地址、聯絡電話…）；`forced_span`（表格姓名欄「王大明（範例作者）」只遮名字）。
+- `masking.py`：`contextvars` 的 `_RUN` 切換掃描模式（不改函式簽名）；Word 表格分「表單」（左欄是標籤→右格是值）與「清單」（首列表頭→整欄）；Excel `form_sheet` 同理；PDF 頁面擷取（含 OCR）快取在 session，確認後不再重跑 OCR。
+- 引擎指令（新）：`maskScan{path,types,terms,ocr,quality}` → `{pages,names[{name,source,score,level}],counts,notes}`（不寫檔）；`maskCount{paths,names}` → 每個名字的次數、各檔次數、前 6 處前後文（名字以【】標出）；`maskForget{paths?}` 丟掉快取；`mask` 新增 `names`（確認的名單）與 `givenOnly`。
+- WPF：`MaskReviewWindow.xaml(.cs)`（新，姓名清單＋前後文、全選／只選確定的／只看待確認、手動加入、選取前後文加入、只遮名字、記住）；`MainWindow.Mask.cs` 改三段：掃描→確認（或「略過姓名確認，直接輸出」）→遮碼；.doc/.xls 只轉檔一次（`WorkPath`/`TempDir`）；記住的名單在 `%LOCALAPPDATA%\PdfTailor\mask-names.txt`（頁面可清除）；取消時刪掉空的輸出資料夾。
+- 測試：pytest 230 項通過；九份 docx／PDF 實測無誤判。**WPF 端未經編譯**（容器無法建置），用 release.cmd 選 3 建置。
+
+- 修正：遮碼頁上方「單獨檔案／整個資料夾」兩個卡片按鈕是空白的——`GhostButton` 的樣板只用 `TextBlock Text={TemplateBinding Content}`，內容放 StackPanel 就顯示不出來。改用新的 `CardButton`（MainWindow.xaml 資源，BasedOn GhostButton，樣板改 ContentPresenter）。以後按鈕內要放多行或圖示，請用 CardButton。
+
+## 追加（2026-12-01）：SheetTailor 外殼（M3）
+
+- `app\SheetTailor`（net9.0-windows、無 NuGet，參照 `Tailor.Shared`）。規格與進度以 `SHEETTAILOR.md` 為準。
+  `Models\SheetDoc.cs` 以引擎的 JSON 為準（編輯只寫 `edit`／`flags`，整理交給 `tableNormalize`）；
+  `Views\SheetGridView.cs` 自繪可編輯格子、`Views\SourceView.cs` 原圖框格；`Services\ExcelClipboard.cs` 寫 TSV＋CF_HTML；
+  `Themes\Palette.xaml` 為專屬配色（不改 `Dark.xaml`）。
+- `release.cmd`：`1 app`、`3 publish` 同時處理兩支程式，兩個 exe 都在 `publish\`、共用 `publish\engine`；`7 sheet` 從原始碼啟動。
+- **WPF 端未經編譯**（容器沒有 .NET），請以 `release.cmd` 建置後實測；有錯誤貼 `release-log.txt`。
+- 2026-12-01 追加：引擎新指令 `tableEdit`（`sheet/edit.py`：插入／刪除列欄、拆列、併列、合併／取消合併、列角色），
+  WPF 端結構修改一律走這個指令（先 `tableNormalize` 手上的修改，再 `tableEdit`）。`SheetGridView` 支援直接打字、
+  Alt+Enter 換行；右鍵選單用 `Palette.xaml` 的深色樣式（`Dark.xaml` 的隱含 TextBlock 樣式會讓系統淺色選單看不清楚）。
+  `grid.py` 的 `_thick_rules` 把較粗的分隔線兩側邊界併成一條。
+
+## 追加（2026-12-01）：SheetTailor M4～M8（功能 1～9 完成）
+
+規格與進度仍以 `SHEETTAILOR.md` 為準；這裡只記接手時需要知道的實作位置。
+
+**引擎指令（M4 之後新增，全部只新增、不改 PdfTailor 既有指令）**
+
+| 指令 | 參數 → 回傳 | 程式 |
+|---|---|---|
+| `tablePdfInfo` / `tablePdfRender` | PDF 頁數與頁面大小／指定頁的縮圖或大圖 | `sheet/api.py` |
+| `tableVerify` | `table` → `checks`（含 `suspects`）、`summary` | `sheet/verify.py` |
+| `tableChartOptions` | `table, labelCol?, valueCols?` → 可否作圖、原因、類型、預設 | `sheet/chart.py` |
+| `tableMerge` | `tables, dropRepeatedHeader, keepPageSubtotal, maps, rocDate` → `table, conflicts, notes` | `sheet/merge.py` |
+| `tableBatch` | `out, folder? 或 paths, mode: sheets\|append, rocDate, quality, mask?` → `summary` 與各項計數 | `sheet/batch.py` |
+| `tableMaskPreview` | `table, mask, rocDate` → `cells[{r,c,types}], title, meta, count` | `sheet/maskcells.py` |
+| `tableExport` | 另收 `chart`、`mode`、`sourceColumn`、`mask`；有遮碼時回傳多一個 `masked` | `sheet/xlsxout.py` |
+
+- `mask` = `{"types": [...], "terms": [...], "log": bool}`；`types` 省略時用 `pii.DEFAULT_TYPES`；
+  什麼都沒選會回錯誤（避免使用者以為遮了其實沒遮）。只遮送出去的複本，傳入的表格不改。
+- 合併表多兩個欄位：`pages`（每段的 `label`、`image`）、`rowPages`（每列來自第幾段）。
+
+**WPF（`app\SheetTailor`）**
+
+- `MainWindow` 依工作分成 partial：`.Source`（取得與辨識）、`.Table`（檢查修改）、`.Checks`（驗算、圖表）、
+  `.Output`、`.Mask`、`.Merge`、`.Batch`。
+- `Views\`：`PdfPickView`／`PageSelectView`（PDF 框選）、`SheetGridView`、`SourceView`、`MergeView`、
+  `ColumnMapDialog`、`PageRangeDialog`、`BatchView`、`MaskPanel`；`Controls\TableScanDemo` 掃描動畫。
+- `Models\MaskSettings`：轉換頁與批次頁共用一份，不存檔（避免下次不知不覺開著或關著）。
+- 版本 0.1.0（`SheetTailor.csproj`）。`release.cmd publish` 兩個 exe、`engine\`、`README.md`、授權聲明一起放進 `publish\`。
+- **M4～M8 的 C# 沒有編譯過**（開發環境沒有 .NET，只做 XAML／參照的腳本檢查）。建置失敗時貼 `release-log.txt`。
+
+**已知限制**
+
+- 個資遮碼依 `pii.py` 的欄名與格式判斷，認不出的要靠自訂關鍵字；例如考勤表「日期及姓名（星期）」這種欄名不算姓名欄。
+- 驗算不含百分比欄；合計列或資料格看不清楚時顯示「無法驗算」。
+- 批次「一頁一個工作表」各頁分開驗算，跨頁的合計會顯示不符；要跨頁驗算請用「接續合併」。
+- 2026-12-01：使用者回報建置時的測試太久（Windows 上半小時只跑了五十幾項），`engine\build-engine.cmd` 拿掉測試步驟；
+  要跑測試改用 `release.cmd` 選 4。慢的原因還沒查。

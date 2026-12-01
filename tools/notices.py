@@ -1,4 +1,4 @@
-"""Writes THIRD_PARTY_NOTICES.md and a licenses/ folder next to a PdfTailor build.
+"""Writes THIRD_PARTY_NOTICES.md and a licenses/ folder next to a PdfTailor / SheetTailor build.
 
     python tools/notices.py publish            # after "release.cmd publish"
     python tools/notices.py . --md-only        # refresh the copy kept in the repo
@@ -27,7 +27,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXTS = os.path.join(ROOT, "tools", "license-texts")
 ENGINE = os.path.join(ROOT, "engine")
 
-PRODUCT = "PdfTailor"
+PRODUCT = "PdfTailor／SheetTailor"
 COPYRIGHT = "Copyright © 2026 LouisWu（吳秉儒）. All rights reserved."
 
 # Cleaner labels where a wheel's metadata is a sentence rather than an SPDX id.
@@ -316,7 +316,7 @@ def tesseract_section(w: Writer, out: str) -> None:
 
 
 def dotnet_section(w: Writer) -> None:
-    w.lines += ["## 5. 主程式（PdfTailor.exe）", "", "| 元件 | 版本 | 授權 | 授權原文 |", "|---|---|---|---|"]
+    w.lines += ["## 5. 主程式（PdfTailor.exe、SheetTailor.exe）", "", "| 元件 | 版本 | 授權 | 授權原文 |", "|---|---|---|---|"]
     dotnet = shutil.which("dotnet")
     droot = os.path.dirname(os.path.realpath(dotnet)) if dotnet else ""
     lic = w.copy(os.path.join(droot, "LICENSE.txt"), os.path.join("dotnet", "LICENSE.txt")) if droot else None
@@ -362,7 +362,7 @@ def dotnet_section(w: Writer) -> None:
         elif not links and spdx == "MIT":
             links.append(w.link("MIT 原文", w.common("MIT.txt")))
         w.lines.append(f"| {name}{'（© ' + owner + '）' if owner else ''} | {ver} | {spdx or '請核對'} | {'、'.join(links) or '—'} |")
-    w.lines.append("")
+    w.lines += ["", "上表的 NuGet 套件只用在 PdfTailor.exe；SheetTailor.exe 沒有使用 NuGet 套件。", ""]
 
 
 def main() -> int:

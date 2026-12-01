@@ -1,0 +1,26 @@
+<Window x:Class="SheetTailor.Views.ColumnMapDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="欄位對應" Width="720" Height="560" MinWidth="560" MinHeight="360"
+        Background="#0F1724" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <DockPanel Margin="22,18">
+        <TextBlock x:Name="HeadingText" DockPanel.Dock="Top" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <TextBlock DockPanel.Dock="Top" Margin="0,6,0,12" TextWrapping="Wrap"
+                   Foreground="{StaticResource SheetMutedBrush}"
+                   Text="請指定這一段的每一欄要放到總表的哪一欄。只有名稱完全相同的欄位會先幫你選好，其他請自己選。"/>
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,14,0,0">
+            <TextBlock x:Name="WarningText" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"
+                       Foreground="{StaticResource SheetPendingBrush}"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="取消合併" Style="{StaticResource SheetGhostButton}" IsCancel="True" Padding="16,9"/>
+                <Button x:Name="ApplyButton" Content="套用" Style="{StaticResource PrimaryButton}" Margin="10,0,0,0"
+                        IsDefault="True" Click="OnApply"/>
+            </StackPanel>
+        </StackPanel>
+        <Border BorderBrush="{StaticResource SheetLineBrush}" BorderThickness="1" CornerRadius="8">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="Rows" Margin="12,8"/>
+            </ScrollViewer>
+        </Border>
+    </DockPanel>
+</Window>

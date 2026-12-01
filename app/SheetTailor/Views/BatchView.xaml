@@ -1,0 +1,53 @@
+<UserControl x:Class="SheetTailor.Views.BatchView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="clr-namespace:SheetTailor.Views">
+    <DockPanel Margin="16,12">
+        <TextBlock DockPanel.Dock="Top" Text="批次處理" FontSize="20" FontWeight="SemiBold"/>
+        <TextBlock DockPanel.Dock="Top" Margin="0,6,0,10" TextWrapping="Wrap"
+                   Foreground="{StaticResource SheetMutedBrush}"
+                   Text="整個資料夾（只看最上層）或多個檔案，一次輸出成一個 Excel 檔。PDF 每一頁自動找表格，沒有表格的頁會跳過。"/>
+        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+            <Button x:Name="FolderButton" Style="{StaticResource SheetGhostButton}" Content="選資料夾…"
+                    Margin="0,0,8,0" Focusable="False" Click="OnFolder"/>
+            <Button x:Name="FilesButton" Style="{StaticResource SheetGhostButton}" Content="選檔案…"
+                    Margin="0,0,8,0" Focusable="False" ToolTip="Ctrl+O；也可以把檔案或資料夾拖進來" Click="OnFiles"/>
+            <Button x:Name="ClearButton" Style="{StaticResource SheetGhostButton}" Content="清除"
+                    Margin="0,0,16,0" Focusable="False" Click="OnClear"/>
+            <TextBlock x:Name="SourceText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="620"/>
+        </WrapPanel>
+
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+            <WrapPanel>
+                <RadioButton x:Name="SheetsRadio" Style="{StaticResource SheetRadio}" GroupName="BatchMode"
+                             Content="一頁一個工作表" IsChecked="True" Margin="0,0,24,6" Focusable="False"
+                             ToolTip="每個找到的表格各放一個工作表，名稱是「檔名_p頁」"/>
+                <RadioButton x:Name="AppendRadio" Style="{StaticResource SheetRadio}" GroupName="BatchMode"
+                             Content="附加到同一張總表" Margin="0,0,24,6" Focusable="False"
+                             ToolTip="欄位以第一個表格為準，加一欄「來源」；欄位對不上的放到「待處理」工作表"/>
+                <CheckBox x:Name="RocBox" Style="{StaticResource SheetCheck}" Content="民國年轉西元"
+                          Margin="0,0,24,6" Focusable="False"
+                          ToolTip="不勾：民國年日期照原樣保留（文字）；勾選：轉成西元日期"/>
+            </WrapPanel>
+            <v:MaskPanel x:Name="Mask" Margin="0,2,0,0"/>
+            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                <Button x:Name="StartButton" Style="{StaticResource PrimaryButton}" Content="開始批次處理…" FontSize="16"
+                        Padding="30,12" Focusable="False" Click="OnStart"/>
+                <TextBlock Text="檔案裡另有一張「處理結果」工作表，列出每個檔案的結果。" Margin="14,0,0,0"
+                           VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource SheetMutedBrush}"/>
+            </StackPanel>
+        </StackPanel>
+
+        <Border BorderBrush="{StaticResource SheetLineBrush}" BorderThickness="1" CornerRadius="8">
+            <Grid>
+                <TextBlock x:Name="EmptyText" Text="選一個資料夾或幾個檔案，也可以直接拖進來" FontSize="18"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                           Foreground="{StaticResource SheetMutedBrush}"/>
+                <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Auto" Focusable="False">
+                    <Grid x:Name="Table" Margin="12,8" VerticalAlignment="Top"/>
+                </ScrollViewer>
+            </Grid>
+        </Border>
+    </DockPanel>
+</UserControl>

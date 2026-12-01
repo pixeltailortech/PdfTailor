@@ -8,11 +8,12 @@ rem
 rem  Steps are skipped when nothing they depend on changed (fingerprints
 rem  from buildhash.py, kept in .venv-build\ and build\):
 rem    packages : requirements.txt unchanged          -> no pip
-rem    tests    : engine sources and tests unchanged   -> no pytest
 rem    engine   : engine sources unchanged and the exe -> no PyInstaller
 rem               is still in publish\engine
 rem  "release.cmd clean" (or deleting engine\build) forces a full build.
 rem  Set PDFTAILOR_FULL_BUILD=1 to force it once without cleaning.
+rem  The build does not run the tests (too slow on Windows). To run them
+rem  by hand: release.cmd test
 rem ------------------------------------------------------------------
 setlocal EnableExtensions
 cd /d "%~dp0"
@@ -73,25 +74,6 @@ if exist ".venv-build\ocr.ok" (
   )
 ) else (
   echo WARNING: OCR packages not installed - the engine will use Tesseract only.
-)
-
-rem ---- tests ---------------------------------------------------------
-set "H_TESTS="
-for /f %%H in ('"%VPY%" buildhash.py tests') do set "H_TESTS=%%H"
-if not defined H_TESTS set "H_TESTS=unknown-%RANDOM%"
-set "OLD="
-if exist "%STAMPS%\tests.sha" set /p OLD=<"%STAMPS%\tests.sha"
-if "%OLD%"=="%H_TESTS%" (
-  echo Tests: passed before on this exact code, skipped.
-) else (
-  echo Running tests...
-  "%VPY%" -m pytest tests -q -p no:cacheprovider -W ignore::DeprecationWarning >> "%LOG%" 2>&1
-  if errorlevel 1 (
-    echo WARNING: some tests failed, see build-engine-log.txt. Building anyway.
-    del /q "%STAMPS%\tests.sha" >nul 2>&1
-  ) else (
-    >"%STAMPS%\tests.sha" echo %H_TESTS%
-  )
 )
 
 rem ---- engine --------------------------------------------------------

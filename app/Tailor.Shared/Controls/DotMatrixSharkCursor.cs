@@ -9,7 +9,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
-namespace PdfTailor.Controls;
+namespace Tailor.Shared.Controls;
 
 /// <summary>
 /// 點陣鯊魚游標（ascii-sharks 風格的 WPF 移植）。

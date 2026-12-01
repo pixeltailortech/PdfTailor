@@ -1,8 +1,8 @@
-# PdfTailor 第三方軟體授權聲明
+# PdfTailor／SheetTailor 第三方軟體授權聲明
 
 Copyright © 2026 LouisWu（吳秉儒）. All rights reserved.
 
-PdfTailor 本身的著作權屬上列作者。程式內含或隨附下列第三方開源軟體，各自依其授權條款使用與散布，著作權屬各原作者；本程式未修改這些元件的原始碼（PP-OCR 模型的格式轉換由 RapidOCR 完成，見第 3 節）。
+PdfTailor／SheetTailor 本身的著作權屬上列作者。程式內含或隨附下列第三方開源軟體，各自依其授權條款使用與散布，著作權屬各原作者；本程式未修改這些元件的原始碼（PP-OCR 模型的格式轉換由 RapidOCR 完成，見第 3 節）。
 打包後的 `publish\licenses\` 資料夾會附上各元件授權原文（由 `release.cmd publish` 產生）。
 
 本檔由 `tools/notices.py` 依實際打包內容產生，請勿手動修改。
@@ -118,12 +118,14 @@ PdfTailor 本身的著作權屬上列作者。程式內含或隨附下列第三�
 | libzstd.dll | Zstandard | BSD-3-Clause OR GPL-2.0-only |
 | zlib1.dll | zlib | Zlib |
 
-## 5. 主程式（PdfTailor.exe）
+## 5. 主程式（PdfTailor.exe、SheetTailor.exe）
 
 | 元件 | 版本 | 授權 | 授權原文 |
 |---|---|---|---|
 | .NET 執行環境與 WPF（© .NET Foundation and Contributors） | 9 | MIT | LICENSE.txt |
-| PdfSharpCore（© PdfSharpCore contributors） | 1.3.67 | MIT | MIT 原文 |
+| PdfSharpCore（© PdfSharpCore contributors） | 1.3.67 | MIT | LICENSE.md |
 | SharpZipLib（© ICSharpCode SharpZipLib contributors） | 1.4.2 | MIT | MIT 原文 |
 | SixLabors.Fonts（© Six Labors） | 1.0.0-beta17 | Apache-2.0 | Apache-2.0 原文 |
 | SixLabors.ImageSharp（© Six Labors） | 1.0.4 | Apache-2.0 | Apache-2.0 原文 |
+
+上表的 NuGet 套件只用在 PdfTailor.exe；SheetTailor.exe 沒有使用 NuGet 套件。

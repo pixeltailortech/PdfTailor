@@ -1,0 +1,227 @@
+<Window x:Class="SheetTailor.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:v="clr-namespace:SheetTailor.Views"
+        xmlns:a="clr-namespace:SheetTailor.Controls"
+        xmlns:c="clr-namespace:Tailor.Shared.Controls;assembly=Tailor.Shared"
+        Title="SheetTailor" Icon="Assets/SheetTailor.ico" Width="1360" Height="860" MinWidth="980" MinHeight="600"
+        Background="#0A0F18" WindowStartupLocation="CenterScreen"
+        AllowDrop="True" Drop="OnDrop" DragOver="OnDragOver"
+        Loaded="OnLoaded" Closing="OnClosing" PreviewKeyDown="OnKeyDown">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition x:Name="SideColumn" Width="180"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- side bar -->
+        <Border Background="#0F1724" BorderBrush="{StaticResource SheetLineBrush}" BorderThickness="0,0,1,0">
+            <DockPanel x:Name="SideItems" Margin="8,12" LastChildFill="False">
+                <!-- bottom left: back to the normal mouse pointer, as in PdfTailor -->
+                <Button x:Name="SharkToggle" DockPanel.Dock="Bottom" Style="{StaticResource SheetNavButton}"
+                        Content="🦈  恢復一般游標" FontSize="12" Focusable="False" Click="OnSharkToggle"
+                        ToolTip="按下後恢復成正常滑鼠游標"/>
+                <Button DockPanel.Dock="Top" Style="{StaticResource SheetNavButton}" Content="☰" Focusable="False"
+                        ToolTip="收合／展開側欄" Click="OnToggleSide"/>
+                <Button x:Name="NavConvert" DockPanel.Dock="Top" Style="{StaticResource SheetNavButton}" Content="表格轉換"
+                        Tag="active" Focusable="False" ToolTip="表格轉換" Click="OnNav"/>
+                <Button x:Name="NavMerge" DockPanel.Dock="Top" Style="{StaticResource SheetNavButton}" Content="接續合併"
+                        Focusable="False" ToolTip="接續合併" Click="OnNav"/>
+                <Button x:Name="NavBatch" DockPanel.Dock="Top" Style="{StaticResource SheetNavButton}" Content="批次處理"
+                        Focusable="False" ToolTip="批次處理" Click="OnNav"/>
+            </DockPanel>
+        </Border>
+
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- toolbar -->
+            <Border x:Name="Toolbar" BorderBrush="{StaticResource SheetLineBrush}" BorderThickness="0,0,0,1" Padding="12,10">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Top">
+                        <Button x:Name="PasteButton" Style="{StaticResource SheetGhostButton}" Content="貼上截圖（Ctrl+V）"
+                                Focusable="False" Click="OnPaste"/>
+                        <Button x:Name="OpenButton" Style="{StaticResource SheetGhostButton}" Content="開啟圖片／PDF…"
+                                Focusable="False" Margin="8,0,16,0" ToolTip="Ctrl+O" Click="OnOpen"/>
+                        <Button x:Name="PdfBackButton" Style="{StaticResource SheetGhostButton}" Content="← 回到 PDF 框選"
+                                Focusable="False" Margin="0,0,16,0" Visibility="Collapsed" Click="OnBackToPdf"/>
+                        <Button x:Name="TableBackButton" Style="{StaticResource SheetGhostButton}" Content="回到表格 →"
+                                Focusable="False" Margin="0,0,16,0" Visibility="Collapsed" Click="OnBackToTable"/>
+                    </StackPanel>
+                    <WrapPanel x:Name="TablePicker" VerticalAlignment="Center"/>
+                </DockPanel>
+            </Border>
+
+            <Grid Grid.Row="1">
+                <Grid x:Name="ConvertPage">
+                    <StackPanel x:Name="EmptyState" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <TextBlock Text="按 Ctrl+V 貼上截圖，或把圖片、PDF 拖進來" FontSize="22" HorizontalAlignment="Center"/>
+                        <TextBlock Text="先按 Win+Shift+S 框選表格，再回到這裡按 Ctrl+V。PDF 可以選頁、框出要辨識的表格。"
+                                   Margin="0,12,0,0" Foreground="{StaticResource SheetMutedBrush}"
+                                   HorizontalAlignment="Center"/>
+                    </StackPanel>
+
+                    <v:PdfPickView x:Name="PdfPick" Visibility="Collapsed"/>
+
+                    <!-- the picture on the left, the table on the right -->
+                    <Grid x:Name="Work" Visibility="Collapsed">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" MinWidth="220"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="1.25*" MinWidth="320"/>
+                        </Grid.ColumnDefinitions>
+
+                        <DockPanel>
+                            <DockPanel DockPanel.Dock="Top" Margin="12,8">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <Button Style="{StaticResource SheetGhostButton}" Content="−" Padding="12,4"
+                                            Focusable="False" ToolTip="縮小（Ctrl+滾輪）" Click="OnZoomOut"/>
+                                    <Button Style="{StaticResource SheetGhostButton}" Content="＋" Padding="12,4" Margin="6,0"
+                                            Focusable="False" ToolTip="放大（Ctrl+滾輪）" Click="OnZoomIn"/>
+                                    <Button Style="{StaticResource SheetGhostButton}" Content="符合寬度" Padding="12,4"
+                                            Focusable="False" Click="OnFit"/>
+                                </StackPanel>
+                                <TextBlock x:Name="PictureTitle" Text="原圖" VerticalAlignment="Center" FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                            <ScrollViewer x:Name="PictureScroll" HorizontalScrollBarVisibility="Auto"
+                                          VerticalScrollBarVisibility="Auto" Focusable="False"
+                                          PreviewMouseWheel="OnPictureWheel">
+                                <v:SourceView x:Name="Picture" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+                            </ScrollViewer>
+                        </DockPanel>
+
+                        <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Center" VerticalAlignment="Stretch"
+                                      Background="{StaticResource SheetLineBrush}" Focusable="False"/>
+
+                        <DockPanel Grid.Column="2" Margin="12,8,8,0">
+                            <TextBlock x:Name="TitleText" DockPanel.Dock="Top" FontSize="16" FontWeight="SemiBold"
+                                       TextWrapping="Wrap"/>
+                            <TextBlock x:Name="NotesText" DockPanel.Dock="Top" Margin="0,4,0,0" TextWrapping="Wrap"
+                                       Foreground="{StaticResource SheetMutedBrush}"/>
+                            <!-- changes to the shape of the table -->
+                            <WrapPanel DockPanel.Dock="Top" Margin="0,8,0,0">
+                                <Button x:Name="SplitRowButton" Style="{StaticResource SheetToolButton}" Content="拆成兩列"
+                                        Focusable="False" ToolTip="兩列被併成一列時：依換行把文字分到上下兩列" Click="OnSplitRow"/>
+                                <Button x:Name="AddRowButton" Style="{StaticResource SheetToolButton}" Content="插入列"
+                                        Focusable="False" ToolTip="在目前這一列的下面插入一列" Click="OnAddRow"/>
+                                <Button x:Name="DeleteRowButton" Style="{StaticResource SheetToolButton}" Content="刪除列"
+                                        Focusable="False" ToolTip="刪除目前這一列（Ctrl+Z 復原）" Click="OnDeleteRow"/>
+                                <Button x:Name="AddColumnButton" Style="{StaticResource SheetToolButton}" Content="插入欄"
+                                        Focusable="False" ToolTip="在目前這一欄的右邊插入一欄" Click="OnAddColumn"/>
+                                <Button x:Name="DeleteColumnButton" Style="{StaticResource SheetToolButton}" Content="刪除欄"
+                                        Focusable="False" ToolTip="刪除目前這一欄（Ctrl+Z 復原）" Click="OnDeleteColumn"/>
+                                <Button x:Name="MoreButton" Style="{StaticResource SheetToolButton}" Content="更多修改 ▾"
+                                        Focusable="False" ToolTip="併列、合併儲存格、設定表頭／合計列（在格子上按右鍵也可以）" Click="OnMore"/>
+                                <CheckBox x:Name="RawBox" Style="{StaticResource SheetCheck}" Content="顯示原文"
+                                          Margin="8,0,0,6" VerticalAlignment="Center" Focusable="False"
+                                          ToolTip="看辨識到的原始文字（整理數字、日期之前的樣子）" Click="OnRaw"/>
+                            </WrapPanel>
+                            <TextBlock x:Name="CellText" DockPanel.Dock="Top" Margin="0,2,0,6" TextWrapping="Wrap"
+                                       MinHeight="20" Foreground="{StaticResource SheetMutedBrush}"/>
+                            <!-- the selected cell, to read and to change -->
+                            <TextBox x:Name="CellBox" DockPanel.Dock="Top" AcceptsReturn="True" TextWrapping="Wrap"
+                                     VerticalScrollBarVisibility="Auto" MinHeight="36" MaxHeight="96" Padding="8,6"
+                                     FontFamily="Segoe UI, Microsoft JhengHei UI" FontSize="15"
+                                     BorderBrush="{StaticResource SheetLineBrush}"
+                                     PreviewKeyDown="OnCellBoxKey" LostKeyboardFocus="OnCellBoxLeft"/>
+                            <TextBlock DockPanel.Dock="Top" Margin="0,4,0,8" FontSize="12" TextWrapping="Wrap"
+                                       Foreground="{StaticResource SheetMutedBrush}"
+                                       Text="點格子後直接打字即可修改（或雙擊、F2）；Enter 完成，Alt+Enter 換行，Ctrl+Z 復原。"/>
+                            <ScrollViewer x:Name="GridScroll" HorizontalScrollBarVisibility="Auto"
+                                          VerticalScrollBarVisibility="Auto" Focusable="False">
+                                <v:SheetGridView x:Name="Table" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                 Margin="0,0,8,8"/>
+                            </ScrollViewer>
+                        </DockPanel>
+                    </Grid>
+                </Grid>
+
+                <v:MergeView x:Name="MergePage" Visibility="Collapsed"/>
+                <v:BatchView x:Name="BatchPage" Visibility="Collapsed"/>
+
+                <Border x:Name="Busy" Visibility="Collapsed" Background="#E60A0F18">
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <a:TableScanDemo HorizontalAlignment="Center" Margin="0,0,0,16"/>
+                        <TextBlock x:Name="BusyText" Text="辨識中…" FontSize="18" HorizontalAlignment="Center"/>
+                        <ProgressBar x:Name="BusyBar" Width="320" Maximum="1" Margin="0,16"/>
+                        <Button Style="{StaticResource SheetGhostButton}" Content="取消（Esc）" HorizontalAlignment="Center"
+                                Focusable="False" Click="OnCancel"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- output -->
+            <Border x:Name="OutputBar" Grid.Row="2" BorderBrush="{StaticResource SheetLineBrush}"
+                    BorderThickness="0,1,0,0" Padding="12,10">
+                <StackPanel>
+                <WrapPanel>
+                    <Button x:Name="CopyButton" Style="{StaticResource PrimaryButton}" Content="一鍵複製到 Excel"
+                            FontSize="16" Padding="30,12" Margin="0,0,12,0" Focusable="False" Click="OnCopy"/>
+                    <Button x:Name="XlsxButton" Style="{StaticResource SheetGhostButton}" Content="輸出 xlsx"
+                            Margin="0,0,8,0" Focusable="False" Click="OnXlsx"
+                            ToolTip="存成 Excel 檔；找到多個表格時，每個表格一個工作表"/>
+                    <Button x:Name="CsvButton" Style="{StaticResource SheetGhostButton}" Content="輸出 CSV"
+                            Margin="0,0,20,0" Focusable="False" Click="OnCsv"
+                            ToolTip="把目前這個表格存成 CSV（UTF-8）"/>
+                    <CheckBox x:Name="RocBox" Style="{StaticResource SheetCheck}" Content="民國年轉西元"
+                              Margin="0,0,20,0" VerticalAlignment="Center" Focusable="False" Click="OnRoc"
+                              ToolTip="不勾：民國年日期照原樣保留（文字）；勾選：轉成西元日期"/>
+                    <CheckBox x:Name="SourceBox" Style="{StaticResource SheetCheck}" Content="xlsx 加「來源」欄"
+                              Margin="0,0,20,0" VerticalAlignment="Center" Focusable="False" Visibility="Collapsed"
+                              ToolTip="合併表：多一欄寫每一列是從哪一張、哪一頁來的"/>
+                    <CheckBox x:Name="ChartBox" Style="{StaticResource SheetCheck}" Content="xlsx 附圖表"
+                              Margin="0,0,8,0" VerticalAlignment="Center" Focusable="False" Click="OnChartBox"
+                              ToolTipService.ShowOnDisabled="True"/>
+                    <TextBlock x:Name="ChartReason" Margin="0,0,20,0" VerticalAlignment="Center" FontSize="12"
+                               MaxWidth="320" TextWrapping="Wrap" Foreground="{StaticResource SheetMutedBrush}"/>
+                    <Button x:Name="NextButton" Style="{StaticResource SheetGhostButton}" Content="下一個疑慮格（F8）"
+                            Focusable="False" Click="OnNext"/>
+                </WrapPanel>
+                <!-- 個資遮碼: for everything that leaves this page -->
+                <v:MaskPanel x:Name="OutputMask" Margin="0,10,0,0"/>
+                <!-- what the chart of the table on screen shows -->
+                <WrapPanel x:Name="ChartPanel" Margin="0,10,0,0" Visibility="Collapsed">
+                    <TextBlock Text="分類欄" Margin="0,0,8,0" VerticalAlignment="Center" FontSize="13"/>
+                    <ComboBox x:Name="ChartLabel" Style="{StaticResource SheetCombo}" MinWidth="130" Margin="0,0,20,0"
+                              VerticalAlignment="Center" SelectionChanged="OnChartLabel"
+                              DropDownOpened="OnDropOpened" DropDownClosed="OnDropClosed"/>
+                    <TextBlock Text="圖表類型" Margin="0,0,8,0" VerticalAlignment="Center" FontSize="13"/>
+                    <ComboBox x:Name="ChartType" Style="{StaticResource SheetCombo}" MinWidth="130" Margin="0,0,20,0"
+                              VerticalAlignment="Center" SelectionChanged="OnChartType"
+                              DropDownOpened="OnDropOpened" DropDownClosed="OnDropClosed"/>
+                    <TextBlock Text="數值欄" Margin="0,0,10,0" VerticalAlignment="Center" FontSize="13"/>
+                    <WrapPanel x:Name="ChartValues" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="ChartNote" Margin="4,0,0,0" VerticalAlignment="Center" FontSize="12"
+                               Foreground="{StaticResource SheetPendingBrush}"/>
+                </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- status bar -->
+            <Border Grid.Row="3" Background="#0F1724" BorderBrush="{StaticResource SheetLineBrush}"
+                    BorderThickness="0,1,0,0" Padding="12,6">
+                <DockPanel>
+                    <TextBlock x:Name="EngineText" DockPanel.Dock="Right" Margin="20,0,0,0" FontSize="12"
+                               Foreground="{StaticResource SheetMutedBrush}"/>
+                    <!-- the verdict on the totals; red with white text when one does not add up -->
+                    <Border x:Name="VerifyBadge" DockPanel.Dock="Right" Margin="20,0,0,0" Padding="6,0"
+                            CornerRadius="4" Visibility="Collapsed" MouseLeftButtonUp="OnVerifyBadge">
+                        <TextBlock x:Name="VerifyText" FontSize="12"/>
+                    </Border>
+                    <TextBlock x:Name="PendingText" DockPanel.Dock="Right" Margin="20,0,0,0" FontSize="12"/>
+                    <TextBlock x:Name="StatusText" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- signature cursor: last child, spans the whole window -->
+        <c:DotMatrixSharkCursor x:Name="SharkCursor" Grid.ColumnSpan="2" Label="LouisTool" Kind="hammerhead"
+                                Length="220"/>
+    </Grid>
+</Window>

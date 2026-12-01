@@ -205,9 +205,34 @@ class Session:
             raise EngineError(str(ex)) from ex
 
     # ---- personal data ----------------------------------------------------------------
+    def mask_scan(self, path: str, types: list[str] | None = None, terms: list[str] | None = None,
+                  ocr: str = "auto", quality: str = "auto", progress: Progress | None = None) -> dict[str, Any]:
+        """Reads ``path`` for the review: name candidates and counts of the rest; writes nothing."""
+        from .masking import MaskError, scan_file
+
+        if not os.path.isfile(path):
+            raise EngineError(f"找不到檔案：{path}")
+        self._max_quality = quality == "max"
+        try:
+            return scan_file(self, path, types, terms, ocr, progress)
+        except MaskError as ex:
+            raise EngineError(str(ex)) from ex
+
+    def mask_count(self, paths: list[str], names: list[str]) -> dict[str, Any]:
+        from .masking import count_names
+
+        return count_names(self, paths, names)
+
+    def mask_forget(self, paths: list[str] | None = None) -> dict[str, Any]:
+        from .masking import forget
+
+        forget(self, paths)
+        return {"forgotten": True}
+
     def mask_file(self, path: str, out: str, types: list[str] | None = None, terms: list[str] | None = None,
                   ocr: str = "auto", keep_original: bool = False, quality: str = "auto",
-                  progress: Progress | None = None) -> dict[str, Any]:
+                  progress: Progress | None = None, names: dict[str, str] | None = None,
+                  given_only: bool = False) -> dict[str, Any]:
         """Writes a copy of ``path`` (PDF, .docx, .xlsx) to ``out`` with personal data masked.
 
         Works without an open PDF and leaves the open one alone. ``types``: keys of
@@ -220,7 +245,7 @@ class Session:
         self._max_quality = quality == "max"
         t0 = time.time()
         try:
-            r = _mask(self, path, out, types, terms, ocr, progress)
+            r = _mask(self, path, out, types, terms, ocr, progress, names=names, given_only=given_only)
         except MaskError as ex:
             self._drop(out)
             raise EngineError(str(ex)) from ex
@@ -238,6 +263,77 @@ class Session:
                 os.remove(path)
         except OSError:
             pass
+
+    # ---- tables (SheetTailor) ----------------------------------------------------------
+    def table_scan(self, source: dict, quality: str = "auto", roc_date: str = "keep",
+                   progress: Progress | None = None) -> dict[str, Any]:
+        """Tables of a picture or a PDF page (see sheet.api). Works without an open PDF."""
+        from .sheet import api
+
+        with self._lock:
+            self._max_quality = quality == "max"
+            return api.table_scan(self, source, quality, roc_date, progress)
+
+    def table_pdf_info(self, path: str) -> dict[str, Any]:
+        from .sheet import api
+
+        with self._lock:  # pdfium must not be used from two threads at once
+            return api.pdf_info(path)
+
+    def table_pdf_render(self, path: str, pages: list[int], dpi: float = 36,
+                         progress: Progress | None = None) -> dict[str, Any]:
+        from .sheet import api
+
+        with self._lock:
+            return api.pdf_render(self, path, pages, dpi, progress)
+
+    def table_normalize(self, table: dict, roc_date: str = "keep") -> dict[str, Any]:
+        from .sheet import api
+
+        return api.table_normalize(table, roc_date)
+
+    def table_edit(self, table: dict, op: str, args: dict, roc_date: str = "keep") -> dict[str, Any]:
+        from .sheet import api
+
+        return api.table_edit(table, op, args, roc_date)
+
+    def table_verify(self, table: dict) -> dict[str, Any]:
+        from .sheet import api
+
+        return api.table_verify(table)
+
+    def table_chart_options(self, table: dict, label_col: Any = None, value_cols: Any = None) -> dict[str, Any]:
+        from .sheet import api
+
+        return api.table_chart_options(table, label_col, value_cols)
+
+    def table_export(self, tables: list[dict], fmt: str, out: str | None = None, roc_date: str = "keep",
+                     mask: Any = None, chart: Any = None, mode: Any = None,
+                     source_column: Any = False) -> dict[str, Any]:
+        from .sheet import api
+
+        return api.table_export(tables, fmt, out, roc_date, mask, chart, mode, source_column)
+
+    def table_merge(self, tables: list[dict], drop_repeated_header: bool = True, keep_page_subtotal: bool = True,
+                    maps: Any = None, roc_date: str = "keep") -> dict[str, Any]:
+        from .sheet import api
+
+        return api.table_merge(tables, drop_repeated_header, keep_page_subtotal, maps, roc_date)
+
+    def table_mask_preview(self, table: dict, mask: Any, roc_date: str = "keep") -> dict[str, Any]:
+        from .sheet import api
+
+        return api.table_mask_preview(table, mask, roc_date)
+
+    def table_batch(self, out: str, folder: str | None = None, paths: Any = None, mode: str = "sheets",
+                    roc_date: str = "keep", quality: str = "auto",
+                    progress: Progress | None = None, mask: Any = None) -> dict[str, Any]:
+        """Many files into one workbook (see sheet.batch). Works without an open PDF."""
+        from .sheet import batch
+
+        with self._lock:
+            self._max_quality = quality == "max"
+            return batch.run(self, out, folder, paths, mode, roc_date, quality, progress, mask)
 
     # ---- pictures ---------------------------------------------------------------------
     def ocr_image(self, path: str, quality: str = "auto", progress: Progress | None = None) -> dict[str, Any]:

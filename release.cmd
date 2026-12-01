@@ -16,6 +16,7 @@ set "VSLANG=1033"
 chcp 65001 >nul
 
 set "APP=app\PdfTailor\PdfTailor.csproj"
+set "SHEET=app\SheetTailor\SheetTailor.csproj"
 set "OUTDIR=publish"
 set "LOG=%~dp0release-log.txt"
 set "STEP=%TEMP%\pt-release-step.txt"
@@ -26,16 +27,17 @@ if not "%CMD%"=="" goto :resolve
 
 set "INTERACTIVE=1"
 echo.
-echo   PdfTailor
+echo   PdfTailor + SheetTailor
 echo   ------------------------------------------------
-echo     1  app       compile the WPF shell (Release)
+echo     1  app       compile both WPF shells (Release)
 echo     2  engine    build the Python engine into publish\engine
-echo     3  publish   engine + single-file PdfTailor.exe into publish\
+echo     3  publish   engine + PdfTailor.exe and SheetTailor.exe into publish\
 echo     4  test      run the engine tests
-echo     5  run       start the app from source (engine from source too)
+echo     5  run       start PdfTailor from source (engine from source too)
 echo     6  clean     remove bin / obj / build folders and publish\
+echo     7  sheet     start SheetTailor from source (engine from source too)
 echo.
-set /p "CMD=Choose 1-6 (or type the name): "
+set /p "CMD=Choose 1-7 (or type the name): "
 echo.
 
 :resolve
@@ -45,6 +47,7 @@ if "%CMD%"=="3" set "CMD=publish"
 if "%CMD%"=="4" set "CMD=test"
 if "%CMD%"=="5" set "CMD=run"
 if "%CMD%"=="6" set "CMD=clean"
+if "%CMD%"=="7" set "CMD=sheet"
 
 echo PdfTailor release log > "%LOG%"
 echo command=%CMD%  %DATE% %TIME% >> "%LOG%"
@@ -55,8 +58,9 @@ if /i "%CMD%"=="publish" goto :run_publish
 if /i "%CMD%"=="test"    goto :run_test
 if /i "%CMD%"=="run"     goto :run_run
 if /i "%CMD%"=="clean"   goto :run_clean
+if /i "%CMD%"=="sheet"   goto :run_sheet
 echo [ERROR] unknown command: %CMD%
-echo Usage: release.cmd [app ^| engine ^| publish ^| test ^| run ^| clean]
+echo Usage: release.cmd [app ^| engine ^| publish ^| test ^| run ^| clean ^| sheet]
 goto :fail
 
 :run_app
@@ -84,13 +88,25 @@ echo Starting PdfTailor from source (the engine is started from engine\ with Pyt
 dotnet run --project "%APP%" -c Debug
 goto :done
 
+:run_sheet
+call :need_dotnet || goto :fail
+echo Starting SheetTailor from source (the engine is started from engine\ with Python)...
+dotnet run --project "%SHEET%" -c Debug
+goto :done
+
 :run_clean
 echo The following will be deleted:
-echo   app\PdfTailor\bin  app\PdfTailor\obj  engine\build  engine\dist  %OUTDIR%
+echo   app\PdfTailor\bin  app\PdfTailor\obj  app\Tailor.Shared\bin  app\Tailor.Shared\obj
+echo   app\SheetTailor\bin  app\SheetTailor\obj
+echo   engine\build  engine\dist  %OUTDIR%
 set /p "CONFIRM=Delete them? (y/N): "
 if /i not "%CONFIRM%"=="y" echo Cancelled.& goto :fail
 if exist "app\PdfTailor\bin" rd /s /q "app\PdfTailor\bin"
 if exist "app\PdfTailor\obj" rd /s /q "app\PdfTailor\obj"
+if exist "app\Tailor.Shared\bin" rd /s /q "app\Tailor.Shared\bin"
+if exist "app\Tailor.Shared\obj" rd /s /q "app\Tailor.Shared\obj"
+if exist "app\SheetTailor\bin" rd /s /q "app\SheetTailor\bin"
+if exist "app\SheetTailor\obj" rd /s /q "app\SheetTailor\obj"
 if exist "engine\build" rd /s /q "engine\build"
 if exist "engine\dist" rd /s /q "engine\dist"
 if exist "%OUTDIR%" rd /s /q "%OUTDIR%"
@@ -111,7 +127,12 @@ echo.
 echo ================ BUILD APP (Release) ================
 echo. >> "%LOG%"
 echo ===== BUILD APP ===== >> "%LOG%"
-dotnet build "%APP%" -c Release --nologo > "%STEP%" 2>&1
+call :build_one "%APP%" || exit /b 1
+call :build_one "%SHEET%" || exit /b 1
+exit /b 0
+
+:build_one
+dotnet build "%~1" -c Release --nologo > "%STEP%" 2>&1
 set "RC=%ERRORLEVEL%"
 type "%STEP%"
 type "%STEP%" >> "%LOG%"
@@ -133,20 +154,27 @@ echo.
 echo ================ PUBLISH APP ================
 echo. >> "%LOG%"
 echo ===== PUBLISH APP ===== >> "%LOG%"
-dotnet publish "%APP%" -c Release -r win-x64 --self-contained true -o "%OUTDIR%" --nologo > "%STEP%" 2>&1
-set "RC=%ERRORLEVEL%"
-type "%STEP%"
-type "%STEP%" >> "%LOG%"
-if not "%RC%"=="0" exit /b %RC%
-if not exist "%OUTDIR%\PdfTailor.exe" (
-  echo [ERROR] publish reported success but "%OUTDIR%\PdfTailor.exe" is missing.
-  exit /b 1
-)
+call :publish_one "%APP%" PdfTailor.exe || exit /b 1
+call :publish_one "%SHEET%" SheetTailor.exe || exit /b 1
 if not exist "%OUTDIR%\engine\pdftailor-engine.exe" (
   echo [ERROR] "%OUTDIR%\engine\pdftailor-engine.exe" is missing - run: release.cmd engine
   exit /b 1
 )
+copy /y "README.md" "%OUTDIR%\README.md" >nul
+if errorlevel 1 echo WARNING: README.md could not be copied to %OUTDIR%.
 call :step_notices
+exit /b 0
+
+:publish_one
+dotnet publish "%~1" -c Release -r win-x64 --self-contained true -o "%OUTDIR%" --nologo > "%STEP%" 2>&1
+set "RC=%ERRORLEVEL%"
+type "%STEP%"
+type "%STEP%" >> "%LOG%"
+if not "%RC%"=="0" exit /b %RC%
+if not exist "%OUTDIR%\%~2" (
+  echo [ERROR] publish reported success but "%OUTDIR%\%~2" is missing.
+  exit /b 1
+)
 exit /b 0
 
 :step_notices
@@ -184,6 +212,7 @@ echo.
 echo ------------------------------------------------
 echo   OK: %CMD%
 if /i "%CMD%"=="publish" echo   EXE: %~dp0%OUTDIR%\PdfTailor.exe
+if /i "%CMD%"=="publish" echo   EXE: %~dp0%OUTDIR%\SheetTailor.exe
 echo   log: %LOG%
 echo ------------------------------------------------
 if defined INTERACTIVE pause

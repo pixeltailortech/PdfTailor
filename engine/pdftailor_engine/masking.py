@@ -19,6 +19,7 @@ value only when ``keep_original`` asks for it.
 
 from __future__ import annotations
 
+import contextvars
 import io
 import os
 import re
@@ -141,30 +142,64 @@ class _Pieces:
                     el.text = "".join(chars)
 
 
+@dataclass
+class Unit:
+    """One stretch of text as a scan sees it, with where it is."""
+
+    text: str
+    page: str
+    location: str
+    method: str
+    forced: str | None = None  # the column header says what the whole text is
+
+
+@dataclass
+class _Run:
+    names: dict[str, str] | None = None  # confirmed names (name → source); None: detect
+    given_only: bool = False  # also "小明" for 王小明
+    collect: list[Unit] | None = None  # scanning: record the text, mask and write nothing
+
+
+_RUN: contextvars.ContextVar[_Run] = contextvars.ContextVar("pdftailor_mask_run", default=_Run())
+
+
 def _hits(text: str, types: list[str], terms: list[str]) -> list[Hit]:
-    return pii.find(text, types, terms) if text.strip() else []
+    r = _RUN.get()
+    return pii.find(text, types, terms, names=r.names, given_only=r.given_only) if text.strip() else []
+
+
+def _forced(kind: str | None) -> str | None:
+    # with a confirmed list, a "姓名" column was already offered name by name; unticked stays unmasked
+    return None if kind == "name" and _RUN.get().names is not None else kind
 
 
 def _found_from(hits: list[Hit], text: str, page: str, location: str, method: str) -> list[Found]:
-    return [Found(h.type, page, location, h.text, pii.context(text, h, hits), method) for h in hits]
+    return [Found(h.type, page, location, h.text, pii.context(text, h, hits), h.source or method) for h in hits]
 
 
 def _apply(pieces: _Pieces, types, terms, page: str, location: str, method: str, forced: str | None = None) -> list[Found]:
     """Finds and masks personal data in one run of pieces. ``forced``: the whole text is of
     that type (a cell under a "姓名" header)."""
     text = pieces.text
+    run = _RUN.get()
+    if run.collect is not None:
+        if text.strip():
+            run.collect.append(Unit(text, page, location, method, forced))
+        return []
+    forced = _forced(forced)
     hits = _hits(text, types, terms)
-    if forced and text.strip() and pii.looks_like_value(forced, text):
-        whole = Hit(forced, len(text) - len(text.lstrip()), len(text.rstrip()), text.strip())
+    span = pii.forced_span(forced, text) if forced and text.strip() else None
+    if span:
+        whole = Hit(forced, span[0], span[1], text[span[0] : span[1]])  # type: ignore[arg-type]
         hits = [h for h in hits if h.end <= whole.start or h.start >= whole.end] + [whole]
         hits.sort(key=lambda h: h.start)
     if not hits:
         return []
     pieces.mask([(h.start, h.end) for h in hits])
     out = _found_from(hits, text, page, location, method)
-    if forced:
+    if span:
         for f, h in zip(out, hits):
-            if h.type == forced and h.text == text.strip():
+            if h.type == forced and (h.start, h.end) == span:
                 f.method = "表格欄位"
     return out
 
@@ -272,7 +307,18 @@ def mask_docx(src: str, out: str, types: list[str], terms: list[str], progress: 
             forced_cell: dict[Any, str] = {}
             for tbl in root.iter(W + "tbl"):
                 rows = [tr for tr in tbl.iterchildren(W + "tr")]
-                if len(rows) < 2:
+                # a form has its labels down the first column ("姓名 | 王小明", "電話 | …");
+                # a list has them across the first row ("姓名 | 部門" over the people)
+                first = [next(tr.iterchildren(W + "tc"), None) for tr in rows]
+                labelled = sum(1 for tc in first if tc is not None and pii.column_type(_cell_text(tc), types))
+                form = len(rows) == 1 or labelled >= max(2, len(rows) / 2)
+                for tr in rows if form else rows[1:]:
+                    tcs = list(tr.iterchildren(W + "tc"))
+                    for left, right in zip(tcs, tcs[1:]):
+                        kind = pii.column_type(_cell_text(left), types)
+                        if kind and pii.column_type(_cell_text(right), types) is None:
+                            forced_cell.setdefault(right, kind)
+                if form or len(rows) < 2:
                     continue
                 head = [pii.column_type(_cell_text(tc), types) for tc in rows[0].iterchildren(W + "tc")]
                 if not any(head):
@@ -280,7 +326,7 @@ def mask_docx(src: str, out: str, types: list[str], terms: list[str], progress: 
                 for tr in rows[1:]:
                     for ci, tc in enumerate(tr.iterchildren(W + "tc")):
                         if ci < len(head) and head[ci]:
-                            forced_cell[tc] = head[ci]  # type: ignore[assignment]
+                            forced_cell.setdefault(tc, head[ci])  # type: ignore[arg-type]
 
             page = 1
             hit = False
@@ -312,6 +358,8 @@ def mask_docx(src: str, out: str, types: list[str], terms: list[str], progress: 
                 changed[name] = _dump(root)
         _mask_rels(z, "word/", changed, types, terms, res.found)
         _mask_core_props(z, changed, types, terms, res.found)
+    if _RUN.get().collect is not None:
+        return res
     _rewrite_zip(src, out, changed)
     if res.pages:
         res.notes.append("Word 的頁碼取自最後一次存檔時的分頁，可能與列印時略有出入。")
@@ -381,10 +429,15 @@ def mask_xlsx(src: str, out: str, types: list[str], terms: list[str], progress: 
                 v = c.find(S + "v")
                 return v.text or "" if v is not None else ""
 
+            # a form sheet has its labels down a column ("姓名 | 王小明"); a list has a header row
+            all_rows = list(root.iter(S + "row"))
+            firsts = [next(iter(r.iter(S + "c")), None) for r in all_rows[:60]]
+            firsts = [c for c in firsts if c is not None and cell_text(c).strip()]
+            form_sheet = sum(1 for c in firsts if pii.column_type(cell_text(c), types)) >= max(2, len(firsts) / 2)
             # header row: the first of the top five rows naming a kind of personal data
             col_kind: dict[int, str] = {}
             head_row = None
-            for row in list(root.iter(S + "row"))[:5]:
+            for row in [] if form_sheet else all_rows[:5]:
                 kinds = {}
                 for c in row.iter(S + "c"):
                     kind = pii.column_type(cell_text(c), types)
@@ -394,11 +447,18 @@ def mask_xlsx(src: str, out: str, types: list[str], terms: list[str], progress: 
                     col_kind, head_row = kinds, int(row.get("r", "0") or 0)
                     break
 
+            prev_kind: tuple[int, int, str | None] = (0, 0, None)  # (row, column, kind) of the cell before
             for c in root.iter(S + "c"):
                 ref = c.get("r", "")
                 t = c.get("t")
                 row_no = int(re.sub(r"\D", "", ref) or 0)
-                forced = col_kind.get(_col_index(ref)) if ref and head_row and row_no > head_row else None
+                col_no = _col_index(ref) if ref else 0
+                forced = col_kind.get(col_no) if ref and head_row and row_no > head_row else None
+                own_kind = pii.column_type(cell_text(c), types)
+                if (forced is None and own_kind is None and prev_kind[2] and prev_kind[0] == row_no
+                        and prev_kind[1] == col_no - 1 and row_no != head_row):
+                    forced = prev_kind[2]  # a form sheet: "姓名" | 王小明
+                prev_kind = (row_no, col_no, own_kind)
                 loc = f"{sname}!{ref}"
                 if t == "s":
                     v = c.find(S + "v")
@@ -409,25 +469,34 @@ def mask_xlsx(src: str, out: str, types: list[str], terms: list[str], progress: 
                     if not 0 <= idx < len(sis):
                         continue
                     text = si_text[idx]
+                    collect = _RUN.get().collect
+                    if collect is not None:
+                        if text.strip():
+                            collect.append(Unit(text, "", loc, "text", forced))
+                        continue
+                    forced = _forced(forced)
                     if idx not in si_done:
                         hits = _hits(text, types, terms)
-                        if forced and pii.looks_like_value(forced, text):
-                            whole = Hit(forced, len(text) - len(text.lstrip()), len(text.rstrip()), text.strip())
+                        span = pii.forced_span(forced, text) if forced else None
+                        if span:
+                            whole = Hit(forced, span[0], span[1], text[span[0] : span[1]])
                             hits = sorted([h for h in hits if h.end <= whole.start or h.start >= whole.end] + [whole], key=lambda h: h.start)
                             si_forced[idx] = forced
                         si_done[idx] = hits
                         if hits:
                             _si_pieces(sis[idx]).mask([(h.start, h.end) for h in hits])
                             sst_hit = True
-                    elif forced and idx not in si_forced and pii.looks_like_value(forced, text) and not si_done[idx]:
-                        whole = Hit(forced, len(text) - len(text.lstrip()), len(text.rstrip()), text.strip())
+                    elif forced and idx not in si_forced and pii.forced_span(forced, text) and not si_done[idx]:
+                        span = pii.forced_span(forced, text)
+                        whole = Hit(forced, span[0], span[1], text[span[0] : span[1]])  # type: ignore[index]
                         si_done[idx] = [whole]
                         si_forced[idx] = forced
                         _si_pieces(sis[idx]).mask([(whole.start, whole.end)])
                         sst_hit = True
                     hits = si_done[idx]
                     for f in _found_from(hits, text, "", loc, "text"):
-                        if si_forced.get(idx) == f.type and f.text == text.strip():
+                        fs = pii.forced_span(f.type, text) if si_forced.get(idx) == f.type else None
+                        if fs and f.method == "text" and f.text == text[fs[0] : fs[1]]:
                             f.method = "表格欄位"
                         res.found.append(f)
                 elif t == "inlineStr":
@@ -459,6 +528,9 @@ def mask_xlsx(src: str, out: str, types: list[str], terms: list[str], progress: 
                             hit = True
                     elif t in (None, "n"):
                         # a number: only a card number (or a custom term) can be told from a number alone
+                        if _RUN.get().collect is not None:
+                            continue
+                        forced = _forced(forced)
                         num = v.text
                         if re.fullmatch(r"\d+(?:\.0+)?", num):
                             num = num.split(".")[0]
@@ -545,6 +617,8 @@ def mask_xlsx(src: str, out: str, types: list[str], terms: list[str], progress: 
         _mask_rels(z, "xl/", changed, types, terms, res.found)
         _mask_core_props(z, changed, types, terms, res.found)
         res.pages = len(sheet_parts)
+    if _RUN.get().collect is not None:
+        return res
     _rewrite_zip(src, out, changed)
     return res
 
@@ -606,24 +680,38 @@ class _Line:
     method: str
 
 
-def mask_pdf(session, src: str, out: str, types: list[str], terms: list[str], ocr: str = "auto",
-             progress: Progress | None = None) -> MaskResult:
-    """``session`` lends its OCR engine and fonts; its open document is left alone."""
-    from .erase import Erase
-    from .geometry import Rect
+@dataclass
+class _Page:
+    lines: list[_Line]
+    text: str
+    owners: list[tuple[int, int] | None]
+
+
+def _pdf_pages(session, src: str, ocr: str, notes: list[str], progress: Progress | None) -> tuple[int, dict[int, _Page]]:
+    """The text of every page with a box for every character; scanned pages through OCR.
+
+    Kept on the session (by path, modification time and OCR setting) so the masking pass
+    after a review does not read the scans a second time.
+    """
     from .pdfio import PdfDoc
     from .textlayer import build_blocks, read_glyphs
-    from .writer import write_edits
 
-    res = MaskResult(out)
+    key = (os.path.abspath(src), os.path.getmtime(src), ocr)
+    cache = getattr(session, "_mask_pdf_cache", None)
+    if cache is None:
+        cache = session._mask_pdf_cache = {}
+    if key in cache:
+        n, pages, old_notes = cache[key]
+        notes.extend(old_notes)
+        return n, pages
+    my_notes: list[str] = []
+    pages: dict[int, _Page] = {}
     doc = PdfDoc(src)
     try:
-        res.pages = doc.page_count
-        erases: list[Erase] = []
-        expected: dict[int, list[str]] = {}
+        n = doc.page_count
         scale = 300 / 72.0
-        for page in range(1, doc.page_count + 1):
-            _check(progress, "scan", 0.05 + 0.6 * (page - 1) / doc.page_count)
+        for page in range(1, n + 1):
+            _check(progress, "scan", 0.05 + 0.6 * (page - 1) / n)
             glyphs, stats = read_glyphs(doc, page)
             lines: list[_Line] = []
             if stats.kind == "visible":
@@ -636,7 +724,7 @@ def mask_pdf(session, src: str, out: str, types: list[str], terms: list[str], oc
                 try:
                     ocr_lines = engine.recognize_page(rgb)
                 except Exception as ex:  # one bad page must not stop a folder
-                    res.notes.append(f"第 {page} 頁無法辨識（{type(ex).__name__}），未遮碼。")
+                    my_notes.append(f"第 {page} 頁無法辨識（{type(ex).__name__}），未遮碼。")
                     continue
                 from .scanpage import cjk_punctuation
 
@@ -648,50 +736,87 @@ def mask_pdf(session, src: str, out: str, types: list[str], terms: list[str], oc
                         t = l.text
                     lines.append(_Line(t, _line_char_boxes(l, scale), l.y / scale, l.h / scale, "ocr"))
             else:
-                res.notes.append(f"第 {page} 頁是掃描頁，未啟用 OCR，未檢查。")
+                my_notes.append(f"第 {page} 頁是掃描頁，未啟用 OCR，未檢查。")
                 continue
             if not lines:
                 continue
-
             # reading order, joined with line breaks so labels on one line find values on the next
             lines.sort(key=lambda l: (round((l.top + l.height / 2) / max(4.0, l.height * 0.6)), l.chars[0][0] if l.chars else 0))
-            text_parts, owners = [], []
+            text_parts: list[str] = []
+            owners: list[tuple[int, int] | None] = []
             for li, l in enumerate(lines):
                 if text_parts:
                     text_parts.append("\n")
                     owners.append(None)
                 text_parts.append(l.text)
                 owners.extend((li, ci) for ci in range(len(l.text)))
-            text = "".join(text_parts)
-            hits = _hits(text, types, terms)
-            for h in hits:
-                per_line: dict[int, list[int]] = {}
-                for i in range(h.start, h.end):
-                    o = owners[i]
-                    if o is not None and not text[i].isspace():
-                        per_line.setdefault(o[0], []).append(o[1])
-                method = "ocr" if any(lines[li].method == "ocr" for li in per_line) else "text"
-                for li, cis in per_line.items():
-                    l = lines[li]
-                    x0 = min(l.chars[c][0] for c in cis)
-                    x1 = max(l.chars[c][1] for c in cis)
-                    pad_x = (0.25 if l.method == "ocr" else 0.08) * l.height
-                    pad_y = 0.08 * l.height
-                    erases.append(Erase(page, Rect(x0 - pad_x, l.top - pad_y, x1 - x0 + 2 * pad_x, l.height + 2 * pad_y), "color", (0, 0, 0)))
-                res.found.append(Found(h.type, str(page), f"第 {page} 頁", h.text, pii.context(text, h, hits), method))
-                expected.setdefault(page, []).append(h.text)
-
-        _check(progress, "write", 0.7)
-        if erases:
-            report = write_edits(src, [], out, fonts=session.fonts, doc=doc, erases=erases, erase_glyphs=True)
-            if report.whole_runs:
-                res.notes.append(f"有 {report.whole_runs} 段文字的字型無法逐字定位，已整段移除（黑框外的同段文字也會消失）。")
-        else:
-            import shutil
-
-            shutil.copyfile(src, out)
+            pages[page] = _Page(lines, "".join(text_parts), owners)
     finally:
         doc.close()
+    if len(cache) > 50:
+        cache.clear()
+    cache[key] = (n, pages, my_notes)
+    notes.extend(my_notes)
+    return n, pages
+
+
+def mask_pdf(session, src: str, out: str, types: list[str], terms: list[str], ocr: str = "auto",
+             progress: Progress | None = None) -> MaskResult:
+    """``session`` lends its OCR engine and fonts; its open document is left alone."""
+    from .erase import Erase
+    from .geometry import Rect
+    from .pdfio import PdfDoc
+    from .writer import write_edits
+
+    res = MaskResult(out)
+    n, pages = _pdf_pages(session, src, ocr, res.notes, progress)
+    res.pages = n
+    collect = _RUN.get().collect
+    if collect is not None:
+        for page, pg in pages.items():
+            method = "ocr" if any(l.method == "ocr" for l in pg.lines) else "text"
+            collect.append(Unit(pg.text, str(page), f"第 {page} 頁", method))
+        _scrub_pdf_extras(src, types, terms, res)
+        return res
+
+    erases: list[Erase] = []
+    expected: dict[int, list[str]] = {}
+    for page, pg in pages.items():
+        lines, text, owners = pg.lines, pg.text, pg.owners
+        hits = _hits(text, types, terms)
+        for h in hits:
+            per_line: dict[int, list[int]] = {}
+            for i in range(h.start, h.end):
+                o = owners[i]
+                if o is not None and not text[i].isspace():
+                    per_line.setdefault(o[0], []).append(o[1])
+            method = "ocr" if any(lines[li].method == "ocr" for li in per_line) else "text"
+            for li, cis in per_line.items():
+                l = lines[li]
+                x0 = min(l.chars[c][0] for c in cis)
+                x1 = max(l.chars[c][1] for c in cis)
+                pad_x = (0.25 if l.method == "ocr" else 0.08) * l.height
+                pad_y = 0.08 * l.height
+                erases.append(Erase(page, Rect(x0 - pad_x, l.top - pad_y, x1 - x0 + 2 * pad_x, l.height + 2 * pad_y), "color", (0, 0, 0)))
+            f = Found(h.type, str(page), f"第 {page} 頁", h.text, pii.context(text, h, hits), method)
+            if h.source:
+                f.method = h.source
+            res.found.append(f)
+            expected.setdefault(page, []).append(h.text)
+
+    _check(progress, "write", 0.7)
+    if erases:
+        doc = PdfDoc(src)
+        try:
+            report = write_edits(src, [], out, fonts=session.fonts, doc=doc, erases=erases, erase_glyphs=True)
+        finally:
+            doc.close()
+        if report.whole_runs:
+            res.notes.append(f"有 {report.whole_runs} 段文字的字型無法逐字定位，已整段移除（黑框外的同段文字也會消失）。")
+    else:
+        import shutil
+
+        shutil.copyfile(src, out)
 
     _check(progress, "verify", 0.85)
     _scrub_pdf_extras(out, types, terms, res)
@@ -773,6 +898,11 @@ def _scrub_pdf_extras(path: str, types, terms, res: MaskResult) -> None:
     import pikepdf
 
     def masked(s: str, location: str, method: str, page: str = "") -> str | None:
+        collect = _RUN.get().collect
+        if collect is not None:
+            if s.strip():
+                collect.append(Unit(s, page, location, method))
+            return None
         hits = _hits(s, types, terms)
         if not hits:
             return None
@@ -813,14 +943,8 @@ def _scrub_pdf_extras(path: str, types, terms, res: MaskResult) -> None:
 
 
 # ====================================================================================
-def mask_file(session, src: str, out: str, types: list[str] | None = None, terms: list[str] | None = None,
-              ocr: str = "auto", progress: Progress | None = None) -> MaskResult:
+def _dispatch(session, src: str, out: str, types, terms, ocr, progress) -> MaskResult:
     ext = os.path.splitext(src)[1].lower()
-    types = list(pii.DEFAULT_TYPES if types is None else types)
-    terms = [t for t in (terms or []) if t.strip()]
-    if os.path.abspath(src) == os.path.abspath(out):
-        raise MaskError("輸出檔不能與原始檔相同。")
-    os.makedirs(os.path.dirname(os.path.abspath(out)) or ".", exist_ok=True)
     try:
         if ext in PDF_EXTS:
             return mask_pdf(session, src, out, types, terms, ocr, progress)
@@ -831,3 +955,119 @@ def mask_file(session, src: str, out: str, types: list[str] | None = None, terms
     except zipfile.BadZipFile as ex:
         raise MaskError(f"檔案損壞或不是 Office 2007 以後的格式：{os.path.basename(src)}") from ex
     raise MaskError(f"不支援的檔案格式：{ext or os.path.basename(src)}")
+
+
+def mask_file(session, src: str, out: str, types: list[str] | None = None, terms: list[str] | None = None,
+              ocr: str = "auto", progress: Progress | None = None, names: dict[str, str] | None = None,
+              given_only: bool = False) -> MaskResult:
+    """Writes the masked copy. ``names``: the confirmed names (name → source) from a review;
+    None detects names on the spot."""
+    types = list(pii.DEFAULT_TYPES if types is None else types)
+    terms = [t for t in (terms or []) if t.strip()]
+    if os.path.abspath(src) == os.path.abspath(out):
+        raise MaskError("輸出檔不能與原始檔相同。")
+    os.makedirs(os.path.dirname(os.path.abspath(out)) or ".", exist_ok=True)
+    token = _RUN.set(_Run(names=dict(names) if names is not None else None, given_only=given_only))
+    try:
+        return _dispatch(session, src, out, types, terms, ocr, progress)
+    finally:
+        _RUN.reset(token)
+
+
+# ====================================================================================
+# Review: scan a batch, then count the names everywhere
+# ====================================================================================
+def _units_store(session) -> dict[str, list[Unit]]:
+    store = getattr(session, "_mask_units", None)
+    if store is None:
+        store = session._mask_units = {}
+    return store
+
+
+def scan_file(session, src: str, types: list[str] | None = None, terms: list[str] | None = None,
+              ocr: str = "auto", progress: Progress | None = None) -> dict[str, Any]:
+    """Reads ``src`` without writing anything: the name candidates in it, and how many of
+    the other kinds of personal data. The text is kept for :func:`count_names`."""
+    from . import names as nm
+
+    types = list(pii.DEFAULT_TYPES if types is None else types)
+    terms = [t for t in (terms or []) if t.strip()]
+    units: list[Unit] = []
+    token = _RUN.set(_Run(collect=units))
+    try:
+        res = _dispatch(session, src, "", types, terms, ocr, progress)
+    finally:
+        _RUN.reset(token)
+    _units_store(session)[os.path.abspath(src)] = units
+
+    cands: dict[str, dict[str, Any]] = {}
+
+    def offer(name: str, source: str, sc: float, level: str) -> None:
+        name = re.sub(r"[ \u3000]", "", name) if not re.search(r"[A-Za-z]", name) else name.strip()
+        if len(name) < 2:
+            return
+        old = cands.get(name)
+        rank = {"high": 1, "medium": 0}
+        if old is None or (rank[level], sc) > (rank[old["level"]], old["score"]):
+            cands[name] = {"name": name, "source": source, "score": round(sc, 3), "level": level}
+
+    others: dict[str, int] = {}
+    other_types = [t for t in types if t != "name"]
+    for u in units:
+        if "name" in types:
+            for h in nm.find_names(pii.fold(u.text)):
+                offer(h.name, h.source, h.score, h.level)
+            if u.forced == "name":
+                span = pii.forced_span("name", u.text)
+                if span:
+                    v = u.text[span[0] : span[1]].strip()
+                    offer(v, "表格姓名欄", max(nm.score(re.sub(r"\s", "", v)), 0.5), "high")
+        for h in pii.find(u.text, other_types, terms):
+            others[h.type] = others.get(h.type, 0) + 1
+    return {
+        "pages": res.pages, "names": sorted(cands.values(), key=lambda c: (c["level"] != "high", -c["score"])),
+        "counts": others, "notes": res.notes,
+    }
+
+
+def count_names(session, paths: list[str], names: list[str], contexts: int = 6) -> dict[str, Any]:
+    """Where each name appears in the scanned files: counts per file and a few lines of context."""
+    from . import names as nm
+
+    store = _units_store(session)
+    out: dict[str, Any] = {}
+    for name in names:
+        entry = {"count": 0, "files": {}, "contexts": []}
+        for path in paths:
+            units = store.get(os.path.abspath(path))
+            if not units:
+                continue
+            k = 0
+            for u in units:
+                t = pii.fold(u.text)
+                for s, e, _n, _src in nm.find_known(t, {name: ""}):
+                    k += 1
+                    if len(entry["contexts"]) < contexts:
+                        a, b = max(0, s - 18), min(len(t), e + 18)
+                        snippet = (("…" if a else "") + u.text[a:s] + "【" + u.text[s:e] + "】" + u.text[e:b] + ("…" if b < len(t) else ""))
+                        entry["contexts"].append({"path": path, "page": u.page, "location": u.location,
+                                                  "context": re.sub(r"\s+", " ", snippet)})
+            if k:
+                entry["files"][path] = k
+                entry["count"] += k
+        out[name] = entry
+    return {"names": out}
+
+
+def forget(session, paths: list[str] | None = None) -> None:
+    """Drops the text kept from scans (it is personal data; keep it no longer than the review)."""
+    store = _units_store(session)
+    if paths is None:
+        store.clear()
+        getattr(session, "_mask_pdf_cache", {}).clear()
+        return
+    for p in paths:
+        store.pop(os.path.abspath(p), None)
+    cache = getattr(session, "_mask_pdf_cache", {})
+    for key in [k for k in cache if k[0] in {os.path.abspath(p) for p in paths}]:
+        del cache[key]

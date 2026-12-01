@@ -350,3 +350,164 @@ def test_scanned_pdf_pixels_are_rewritten(tmp_path):
     assert (id_area < 40).mean() > 0.95  # solid black
     keep = pg[400:470, 150:1200]
     assert keep.min() < 100 and keep.max() > 200  # the clean line is still there
+
+
+# --------------------------------------------------------------------------- names: rules and statistics
+def _names(text):
+    from pdftailor_engine import names as nm
+
+    return [(h.name, h.level) for h in nm.find_names(pii.fold(text))]
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("原告 陳美玲，被告 林志明、張家豪。", [("陳美玲", "high"), ("林志明", "high"), ("張家豪", "high")]),
+    ("書記官 黃淑芬", [("黃淑芬", "high")]),
+    ("姓  名：王 小 明    性別：男", [("王小明", "high")]),  # a form that spaces out the characters
+    ("張簡志明先生與歐陽淑惠女士出席。", [("張簡志明", "high"), ("歐陽淑惠", "high")]),
+    ("王小明（A123456789）", [("王小明", "high")]),
+    ("承辦人：陳怡君　分機 123", [("陳怡君", "high")]),
+    ("受文者：林志玲", [("林志玲", "high")]),
+    ("申請人：瓦歷斯·諾幹", [("瓦歷斯·諾幹", "high")]),
+    ("English Name: WANG, HSIAO-MING", [("WANG, HSIAO-MING", "high")]),
+    ("本案由李建宏負責，並請蔡雅婷協助。", [("李建宏", "medium"), ("蔡雅婷", "medium")]),
+])
+def test_names_found(text, expected):
+    assert _names(text) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "林業經理表示，陳列架已送達高雄。", "王經理請大家準時出席。", "許多人認為方案可行，周末再議。",
+    "黃金價格上漲，陳先生表示…", "高雄市政府與方便麵公司", "簡單來說，方式不變。",
+])
+def test_words_that_start_with_a_surname_are_not_names(text):
+    assert _names(text) == []
+
+
+def test_name_scores_follow_the_statistics():
+    from pdftailor_engine import names as nm
+
+    assert nm.score("陳淑芬") == 1.0  # the most common surname and a top-ten given name
+    assert nm.score("錢家豪") > 0.5 > nm.score("錢阿土")
+    assert nm.score("林業") < 0.2 and nm.score("陳列") < 0.2
+    assert nm.score("王的") == 0
+
+
+def test_known_names_with_spaces_and_given_name():
+    from pdftailor_engine import names as nm
+
+    text = "王 小 明與小明，以及陳小明"
+    hits = nm.find_known(text, {"王小明": "x"}, given_only=True)
+    assert [(text[s:e], src) for s, e, _n, src in hits] == [("王 小 明", "x"), ("小明", "名字（簡稱）")]
+    assert nm.find_known(text, {"王小明": "x"}) == [(0, 5, "王小明", "x")]
+
+
+# --------------------------------------------------------------------------- review: scan, count, mask
+def _two_docs(tmp_path):
+    from docx import Document
+
+    a = Document()
+    a.add_paragraph("立約人：王小明，身分證字號：A123456789。")
+    a.add_paragraph("林業經理說明產品規格。")  # an ordinary word, not offered as a name
+    t = a.add_table(rows=2, cols=2)
+    t.rows[0].cells[0].text, t.rows[0].cells[1].text = "姓名", "部門"
+    t.rows[1].cells[0].text, t.rows[1].cells[1].text = "陳美玲", "資訊部"
+    a.save(tmp_path / "a.docx")
+    b = Document()
+    b.add_paragraph("會議中王小明說明進度，陳美玲補充，小明另行回報。")  # no labels at all
+    b.add_paragraph("本案由李建宏負責。")
+    b.save(tmp_path / "b.docx")
+    return str(tmp_path / "a.docx"), str(tmp_path / "b.docx")
+
+
+def test_scan_offers_candidates_and_counts_them_across_files(tmp_path):
+    from pdftailor_engine.service import Session
+
+    a, b = _two_docs(tmp_path)
+    s = Session()
+    try:
+        ra = s.mask_scan(a)
+        rb = s.mask_scan(b)
+        cands = {c["name"]: c for c in ra["names"] + rb["names"]}
+        assert cands["王小明"]["level"] == "high" and cands["王小明"]["source"] == "標籤「立約人」"
+        assert cands["陳美玲"]["source"] == "表格姓名欄"
+        assert cands["李建宏"]["level"] == "medium"
+        assert "林業" not in cands
+        assert ra["counts"] == {"id": 1}
+        assert not (tmp_path / "a_out.docx").exists()  # scanning writes nothing
+        counts = s.mask_count([a, b], ["王小明", "陳美玲"])["names"]
+        assert counts["王小明"]["count"] == 2 and counts["王小明"]["files"] == {a: 1, b: 1}
+        assert counts["陳美玲"]["count"] == 2
+        assert "【王小明】" in counts["王小明"]["contexts"][0]["context"]
+    finally:
+        s.dispose()
+
+
+def test_confirmed_names_are_masked_everywhere_and_only_those(tmp_path):
+    from docx import Document
+
+    from pdftailor_engine.service import Session
+
+    a, b = _two_docs(tmp_path)
+    s = Session()
+    try:
+        s.mask_scan(a)
+        s.mask_scan(b)
+        names = {"王小明": "標籤「立約人」", "陳美玲": "表格姓名欄"}  # 李建宏 left unticked
+        out = str(tmp_path / "b_out.docx")
+        r = s.mask_file(b, out, names=names, given_only=True)
+        text = "\n".join(p.text for p in Document(out).paragraphs)
+        assert "王小明" not in text and "陳美玲" not in text and "小明" not in text
+        assert "李建宏" in text  # the reviewer said no
+        assert sorted(f["method"] for f in r["found"]) == sorted(["名字（簡稱）", "表格姓名欄", "標籤「立約人」"])
+        out_a = str(tmp_path / "a_out.docx")
+        s.mask_file(a, out_a, names={"王小明": "x"})  # 陳美玲 unticked: its column must not mask it anyway
+        cells = Document(out_a).tables[0].rows[1].cells
+        assert cells[0].text == "陳美玲"
+        s.mask_forget()
+        assert s.mask_count([a], ["王小明"])["names"]["王小明"]["count"] == 0
+    finally:
+        s.dispose()
+
+
+def test_pdf_review_flow(tmp_path):
+    from pdftailor_engine.service import Session
+
+    src = _text_pdf(str(tmp_path / "a.pdf"))
+    s = Session()
+    try:
+        scan = s.mask_scan(src)
+        # the author in the document properties ("承辦人：林志玲") is offered too
+        assert sorted(c["name"] for c in scan["names"]) == ["林志玲", "王小明"]
+        assert scan["counts"].get("id") == 1
+        out = str(tmp_path / "b.pdf")
+        r = s.mask_file(src, out, names={"王小明": "標籤「立約人」"})
+        text = _texts(out)[0]
+        assert "王小明" not in text and ID not in text and "立約人" in text
+        assert any(f["type"] == "name" and f["method"] == "標籤「立約人」" for f in r["found"])
+    finally:
+        s.dispose()
+
+
+def test_form_rows_label_left_value_right(tmp_path):
+    """Word forms put "作者姓名" in one cell and the name (with a note) in the next."""
+    from docx import Document
+
+    from pdftailor_engine.masking import mask_docx
+
+    d = Document()
+    t = d.add_table(rows=3, cols=2)
+    for row, (k, v) in zip(t.rows, [("作 者 姓 名：", "王大明（範例作者）"), ("聯絡電話", "02-2345-6789"), ("部門", "資訊部")]):
+        row.cells[0].text, row.cells[1].text = k, v
+    head = d.add_table(rows=2, cols=2)  # a header row is not a label/value pair
+    head.rows[0].cells[0].text, head.rows[0].cells[1].text = "姓名", "部門"
+    head.rows[1].cells[0].text, head.rows[1].cells[1].text = "林志明", "業務部"
+    src, out = str(tmp_path / "a.docx"), str(tmp_path / "b.docx")
+    d.save(src)
+    r = mask_docx(src, out, pii.DEFAULT_TYPES, [])
+    o = Document(out)
+    assert o.tables[0].rows[0].cells[1].text == "＊＊＊（範例作者）"
+    assert "2345" not in o.tables[0].rows[1].cells[1].text
+    assert o.tables[0].rows[2].cells[1].text == "資訊部"
+    assert [c.text for c in o.tables[1].rows[0].cells] == ["姓名", "部門"]
+    assert o.tables[1].rows[1].cells[0].text == "＊＊＊" and o.tables[1].rows[1].cells[1].text == "業務部"
+    assert any(f.method == "表格欄位" and f.text == "王大明" for f in r.found)

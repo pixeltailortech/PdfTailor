@@ -1,4 +1,4 @@
-<Window x:Class="PdfTailor.DoneDialog"
+<Window x:Class="Tailor.Shared.DoneDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="輸出完成" Width="520" SizeToContent="Height" ResizeMode="NoResize"
